@@ -1,0 +1,108 @@
+Huffman coding is a lossless compression method that assigns shorter codes to more frequent bytes and longer codes to rarer ones. The encoder counts byte frequencies, builds a binary tree by repeatedly merging the two smallest weights, and reads the path from the root to each leaf as a binary code.
+Because every symbol is stored at a leaf, no code is a prefix of another code. A decoder can therefore walk the tree one bit at a time, emit a byte whenever it reaches a leaf, and return to the root for the next symbol.
+A practical archive also stores the code lengths. Canonical Huffman coding rebuilds exactly the same codes from those lengths, so the header stays small and the payload remains a compact bit stream.
+Compression is not guaranteed. Random data has almost uniform byte frequencies, so its average code length is close to eight bits and the fixed header can make the archive slightly larger.
+This course project implements the algorithm in C and presents it through a native Windows interface. The overview explains the result, the tree view shows the structure, and the code table lists every symbol with its frequency and code.
+
+Huffman coding is a lossless compression method that assigns shorter codes to more frequent bytes and longer codes to rarer ones. The encoder counts byte frequencies, builds a binary tree by repeatedly merging the two smallest weights, and reads the path from the root to each leaf as a binary code.
+Because every symbol is stored at a leaf, no code is a prefix of another code. A decoder can therefore walk the tree one bit at a time, emit a byte whenever it reaches a leaf, and return to the root for the next symbol.
+A practical archive also stores the code lengths. Canonical Huffman coding rebuilds exactly the same codes from those lengths, so the header stays small and the payload remains a compact bit stream.
+Compression is not guaranteed. Random data has almost uniform byte frequencies, so its average code length is close to eight bits and the fixed header can make the archive slightly larger.
+This course project implements the algorithm in C and presents it through a native Windows interface. The overview explains the result, the tree view shows the structure, and the code table lists every symbol with its frequency and code.
+
+Huffman coding is a lossless compression method that assigns shorter codes to more frequent bytes and longer codes to rarer ones. The encoder counts byte frequencies, builds a binary tree by repeatedly merging the two smallest weights, and reads the path from the root to each leaf as a binary code.
+Because every symbol is stored at a leaf, no code is a prefix of another code. A decoder can therefore walk the tree one bit at a time, emit a byte whenever it reaches a leaf, and return to the root for the next symbol.
+A practical archive also stores the code lengths. Canonical Huffman coding rebuilds exactly the same codes from those lengths, so the header stays small and the payload remains a compact bit stream.
+Compression is not guaranteed. Random data has almost uniform byte frequencies, so its average code length is close to eight bits and the fixed header can make the archive slightly larger.
+This course project implements the algorithm in C and presents it through a native Windows interface. The overview explains the result, the tree view shows the structure, and the code table lists every symbol with its frequency and code.
+
+Huffman coding is a lossless compression method that assigns shorter codes to more frequent bytes and longer codes to rarer ones. The encoder counts byte frequencies, builds a binary tree by repeatedly merging the two smallest weights, and reads the path from the root to each leaf as a binary code.
+Because every symbol is stored at a leaf, no code is a prefix of another code. A decoder can therefore walk the tree one bit at a time, emit a byte whenever it reaches a leaf, and return to the root for the next symbol.
+A practical archive also stores the code lengths. Canonical Huffman coding rebuilds exactly the same codes from those lengths, so the header stays small and the payload remains a compact bit stream.
+Compression is not guaranteed. Random data has almost uniform byte frequencies, so its average code length is close to eight bits and the fixed header can make the archive slightly larger.
+This course project implements the algorithm in C and presents it through a native Windows interface. The overview explains the result, the tree view shows the structure, and the code table lists every symbol with its frequency and code.
+
+Huffman coding is a lossless compression method that assigns shorter codes to more frequent bytes and longer codes to rarer ones. The encoder counts byte frequencies, builds a binary tree by repeatedly merging the two smallest weights, and reads the path from the root to each leaf as a binary code.
+Because every symbol is stored at a leaf, no code is a prefix of another code. A decoder can therefore walk the tree one bit at a time, emit a byte whenever it reaches a leaf, and return to the root for the next symbol.
+A practical archive also stores the code lengths. Canonical Huffman coding rebuilds exactly the same codes from those lengths, so the header stays small and the payload remains a compact bit stream.
+Compression is not guaranteed. Random data has almost uniform byte frequencies, so its average code length is close to eight bits and the fixed header can make the archive slightly larger.
+This course project implements the algorithm in C and presents it through a native Windows interface. The overview explains the result, the tree view shows the structure, and the code table lists every symbol with its frequency and code.
+
+Huffman coding is a lossless compression method that assigns shorter codes to more frequent bytes and longer codes to rarer ones. The encoder counts byte frequencies, builds a binary tree by repeatedly merging the two smallest weights, and reads the path from the root to each leaf as a binary code.
+Because every symbol is stored at a leaf, no code is a prefix of another code. A decoder can therefore walk the tree one bit at a time, emit a byte whenever it reaches a leaf, and return to the root for the next symbol.
+A practical archive also stores the code lengths. Canonical Huffman coding rebuilds exactly the same codes from those lengths, so the header stays small and the payload remains a compact bit stream.
+Compression is not guaranteed. Random data has almost uniform byte frequencies, so its average code length is close to eight bits and the fixed header can make the archive slightly larger.
+This course project implements the algorithm in C and presents it through a native Windows interface. The overview explains the result, the tree view shows the structure, and the code table lists every symbol with its frequency and code.
+
+Huffman coding is a lossless compression method that assigns shorter codes to more frequent bytes and longer codes to rarer ones. The encoder counts byte frequencies, builds a binary tree by repeatedly merging the two smallest weights, and reads the path from the root to each leaf as a binary code.
+Because every symbol is stored at a leaf, no code is a prefix of another code. A decoder can therefore walk the tree one bit at a time, emit a byte whenever it reaches a leaf, and return to the root for the next symbol.
+A practical archive also stores the code lengths. Canonical Huffman coding rebuilds exactly the same codes from those lengths, so the header stays small and the payload remains a compact bit stream.
+Compression is not guaranteed. Random data has almost uniform byte frequencies, so its average code length is close to eight bits and the fixed header can make the archive slightly larger.
+This course project implements the algorithm in C and presents it through a native Windows interface. The overview explains the result, the tree view shows the structure, and the code table lists every symbol with its frequency and code.
+
+Huffman coding is a lossless compression method that assigns shorter codes to more frequent bytes and longer codes to rarer ones. The encoder counts byte frequencies, builds a binary tree by repeatedly merging the two smallest weights, and reads the path from the root to each leaf as a binary code.
+Because every symbol is stored at a leaf, no code is a prefix of another code. A decoder can therefore walk the tree one bit at a time, emit a byte whenever it reaches a leaf, and return to the root for the next symbol.
+A practical archive also stores the code lengths. Canonical Huffman coding rebuilds exactly the same codes from those lengths, so the header stays small and the payload remains a compact bit stream.
+Compression is not guaranteed. Random data has almost uniform byte frequencies, so its average code length is close to eight bits and the fixed header can make the archive slightly larger.
+This course project implements the algorithm in C and presents it through a native Windows interface. The overview explains the result, the tree view shows the structure, and the code table lists every symbol with its frequency and code.
+
+Huffman coding is a lossless compression method that assigns shorter codes to more frequent bytes and longer codes to rarer ones. The encoder counts byte frequencies, builds a binary tree by repeatedly merging the two smallest weights, and reads the path from the root to each leaf as a binary code.
+Because every symbol is stored at a leaf, no code is a prefix of another code. A decoder can therefore walk the tree one bit at a time, emit a byte whenever it reaches a leaf, and return to the root for the next symbol.
+A practical archive also stores the code lengths. Canonical Huffman coding rebuilds exactly the same codes from those lengths, so the header stays small and the payload remains a compact bit stream.
+Compression is not guaranteed. Random data has almost uniform byte frequencies, so its average code length is close to eight bits and the fixed header can make the archive slightly larger.
+This course project implements the algorithm in C and presents it through a native Windows interface. The overview explains the result, the tree view shows the structure, and the code table lists every symbol with its frequency and code.
+
+Huffman coding is a lossless compression method that assigns shorter codes to more frequent bytes and longer codes to rarer ones. The encoder counts byte frequencies, builds a binary tree by repeatedly merging the two smallest weights, and reads the path from the root to each leaf as a binary code.
+Because every symbol is stored at a leaf, no code is a prefix of another code. A decoder can therefore walk the tree one bit at a time, emit a byte whenever it reaches a leaf, and return to the root for the next symbol.
+A practical archive also stores the code lengths. Canonical Huffman coding rebuilds exactly the same codes from those lengths, so the header stays small and the payload remains a compact bit stream.
+Compression is not guaranteed. Random data has almost uniform byte frequencies, so its average code length is close to eight bits and the fixed header can make the archive slightly larger.
+This course project implements the algorithm in C and presents it through a native Windows interface. The overview explains the result, the tree view shows the structure, and the code table lists every symbol with its frequency and code.
+
+Huffman coding is a lossless compression method that assigns shorter codes to more frequent bytes and longer codes to rarer ones. The encoder counts byte frequencies, builds a binary tree by repeatedly merging the two smallest weights, and reads the path from the root to each leaf as a binary code.
+Because every symbol is stored at a leaf, no code is a prefix of another code. A decoder can therefore walk the tree one bit at a time, emit a byte whenever it reaches a leaf, and return to the root for the next symbol.
+A practical archive also stores the code lengths. Canonical Huffman coding rebuilds exactly the same codes from those lengths, so the header stays small and the payload remains a compact bit stream.
+Compression is not guaranteed. Random data has almost uniform byte frequencies, so its average code length is close to eight bits and the fixed header can make the archive slightly larger.
+This course project implements the algorithm in C and presents it through a native Windows interface. The overview explains the result, the tree view shows the structure, and the code table lists every symbol with its frequency and code.
+
+Huffman coding is a lossless compression method that assigns shorter codes to more frequent bytes and longer codes to rarer ones. The encoder counts byte frequencies, builds a binary tree by repeatedly merging the two smallest weights, and reads the path from the root to each leaf as a binary code.
+Because every symbol is stored at a leaf, no code is a prefix of another code. A decoder can therefore walk the tree one bit at a time, emit a byte whenever it reaches a leaf, and return to the root for the next symbol.
+A practical archive also stores the code lengths. Canonical Huffman coding rebuilds exactly the same codes from those lengths, so the header stays small and the payload remains a compact bit stream.
+Compression is not guaranteed. Random data has almost uniform byte frequencies, so its average code length is close to eight bits and the fixed header can make the archive slightly larger.
+This course project implements the algorithm in C and presents it through a native Windows interface. The overview explains the result, the tree view shows the structure, and the code table lists every symbol with its frequency and code.
+
+Huffman coding is a lossless compression method that assigns shorter codes to more frequent bytes and longer codes to rarer ones. The encoder counts byte frequencies, builds a binary tree by repeatedly merging the two smallest weights, and reads the path from the root to each leaf as a binary code.
+Because every symbol is stored at a leaf, no code is a prefix of another code. A decoder can therefore walk the tree one bit at a time, emit a byte whenever it reaches a leaf, and return to the root for the next symbol.
+A practical archive also stores the code lengths. Canonical Huffman coding rebuilds exactly the same codes from those lengths, so the header stays small and the payload remains a compact bit stream.
+Compression is not guaranteed. Random data has almost uniform byte frequencies, so its average code length is close to eight bits and the fixed header can make the archive slightly larger.
+This course project implements the algorithm in C and presents it through a native Windows interface. The overview explains the result, the tree view shows the structure, and the code table lists every symbol with its frequency and code.
+
+Huffman coding is a lossless compression method that assigns shorter codes to more frequent bytes and longer codes to rarer ones. The encoder counts byte frequencies, builds a binary tree by repeatedly merging the two smallest weights, and reads the path from the root to each leaf as a binary code.
+Because every symbol is stored at a leaf, no code is a prefix of another code. A decoder can therefore walk the tree one bit at a time, emit a byte whenever it reaches a leaf, and return to the root for the next symbol.
+A practical archive also stores the code lengths. Canonical Huffman coding rebuilds exactly the same codes from those lengths, so the header stays small and the payload remains a compact bit stream.
+Compression is not guaranteed. Random data has almost uniform byte frequencies, so its average code length is close to eight bits and the fixed header can make the archive slightly larger.
+This course project implements the algorithm in C and presents it through a native Windows interface. The overview explains the result, the tree view shows the structure, and the code table lists every symbol with its frequency and code.
+
+Huffman coding is a lossless compression method that assigns shorter codes to more frequent bytes and longer codes to rarer ones. The encoder counts byte frequencies, builds a binary tree by repeatedly merging the two smallest weights, and reads the path from the root to each leaf as a binary code.
+Because every symbol is stored at a leaf, no code is a prefix of another code. A decoder can therefore walk the tree one bit at a time, emit a byte whenever it reaches a leaf, and return to the root for the next symbol.
+A practical archive also stores the code lengths. Canonical Huffman coding rebuilds exactly the same codes from those lengths, so the header stays small and the payload remains a compact bit stream.
+Compression is not guaranteed. Random data has almost uniform byte frequencies, so its average code length is close to eight bits and the fixed header can make the archive slightly larger.
+This course project implements the algorithm in C and presents it through a native Windows interface. The overview explains the result, the tree view shows the structure, and the code table lists every symbol with its frequency and code.
+
+Huffman coding is a lossless compression method that assigns shorter codes to more frequent bytes and longer codes to rarer ones. The encoder counts byte frequencies, builds a binary tree by repeatedly merging the two smallest weights, and reads the path from the root to each leaf as a binary code.
+Because every symbol is stored at a leaf, no code is a prefix of another code. A decoder can therefore walk the tree one bit at a time, emit a byte whenever it reaches a leaf, and return to the root for the next symbol.
+A practical archive also stores the code lengths. Canonical Huffman coding rebuilds exactly the same codes from those lengths, so the header stays small and the payload remains a compact bit stream.
+Compression is not guaranteed. Random data has almost uniform byte frequencies, so its average code length is close to eight bits and the fixed header can make the archive slightly larger.
+This course project implements the algorithm in C and presents it through a native Windows interface. The overview explains the result, the tree view shows the structure, and the code table lists every symbol with its frequency and code.
+
+Huffman coding is a lossless compression method that assigns shorter codes to more frequent bytes and longer codes to rarer ones. The encoder counts byte frequencies, builds a binary tree by repeatedly merging the two smallest weights, and reads the path from the root to each leaf as a binary code.
+Because every symbol is stored at a leaf, no code is a prefix of another code. A decoder can therefore walk the tree one bit at a time, emit a byte whenever it reaches a leaf, and return to the root for the next symbol.
+A practical archive also stores the code lengths. Canonical Huffman coding rebuilds exactly the same codes from those lengths, so the header stays small and the payload remains a compact bit stream.
+Compression is not guaranteed. Random data has almost uniform byte frequencies, so its average code length is close to eight bits and the fixed header can make the archive slightly larger.
+This course project implements the algorithm in C and presents it through a native Windows interface. The overview explains the result, the tree view shows the structure, and the code table lists every symbol with its frequency and code.
+
+Huffman coding is a lossless compression method that assigns shorter codes to more frequent bytes and longer codes to rarer ones. The encoder counts byte frequencies, builds a binary tree by repeatedly merging the two smallest weights, and reads the path from the root to each leaf as a binary code.
+Because every symbol is stored at a leaf, no code is a prefix of another code. A decoder can therefore walk the tree one bit at a time, emit a byte whenever it reaches a leaf, and return to the root for the next symbol.
+A practical archive also stores the code lengths. Canonical Huffman coding rebuilds exactly the same codes from those lengths, so the header stays small and the payload remains a compact bit stream.
+Compression is not guaranteed. Random data has almost uniform byte frequencies, so its average code length is close to eight bits and the fixed header can make the archive slightly larger.
+This course project implements the algorithm in C and presents it through a native Windows interface. The overview explains the result, the tree view shows the structure, and the code table lists every symbol with its frequency and code.
+
