@@ -1021,7 +1021,14 @@ static void draw_overview(App *app, GpGraphics *g, const Layout *l)
                 L"压缩后反而更大：数据接近随机，固定文件头抵消了编码收益。",
                 255);
     }
-    swprintf(line2, 256, L"平均每个字节 %.2f bit · 文件头 %llu B · 校验通过",
+    /*
+     * P3-11：普通文件只是计算了 CRC32，并没有和任何“原始数据”比对，
+     * 不能写成“校验通过”。归档文件才是真的校验过。
+     */
+    swprintf(line2, 256,
+             app->is_archive
+                 ? L"平均每个字节 %.2f bit · 文件头 %llu B · CRC32 已校验"
+                 : L"平均每个字节 %.2f bit · 文件头 %llu B · CRC32 已计算",
              (double)app->tree.avg_code_len,
              (unsigned long long)app->tree.header_bytes);
     ui_text(&app->ui, g, line1,
@@ -1152,6 +1159,74 @@ static void draw_modal(App *app, GpGraphics *g);
 static void draw_toast(App *app, GpGraphics *g);
 static void draw_about_page(App *app, GpGraphics *g);
 
+/*
+ * P0-2：后台任务进度层。
+ *
+ * 它画在所有内容之上，并清空底层命中区；这样任务运行时用户只能点“取消”，
+ * 不会在 worker 读 App 状态时又打开/关闭文档。
+ */
+static void draw_job_overlay(App *app, GpGraphics *g)
+{
+    GpSolidFill *dim = NULL;
+    RectF card, bar, fill, cancel;
+    wchar_t percent_text[32];
+    int percent;
+
+    if (!app->job_busy)
+        return;
+
+    if (GdipCreateSolidFill((ARGB)0x99000000u, &dim) == Ok) {
+        GdipFillRectangleI(g, dim, 0, 0, app->width, app->height);
+        GdipDeleteBrush(dim);
+    }
+
+    card = ui_rect(((float)app->width - 460.0f) * 0.5f,
+                   ((float)app->height - 214.0f) * 0.5f, 460.0f, 214.0f);
+    ui_fill_round(g, card, 18.0f, C_SURFACE);
+    ui_stroke_round(g, card, 18.0f, C_BORDER, 1.0f);
+
+    ui_text(&app->ui, g, app->job_title,
+            ui_rect(card.X + 28.0f, card.Y + 24.0f,
+                    card.Width - 56.0f, 28.0f),
+            app->ui.f20b, C_INK, UI_ALIGN_LEFT);
+    ui_text(&app->ui, g, app->job_detail,
+            ui_rect(card.X + 28.0f, card.Y + 60.0f,
+                    card.Width - 56.0f, 20.0f),
+            app->ui.f11, C_MUTED, UI_ALIGN_LEFT);
+
+    bar = ui_rect(card.X + 28.0f, card.Y + 102.0f,
+                  card.Width - 56.0f, 10.0f);
+    ui_fill_round(g, bar, 5.0f, C_BORDER_SOFT);
+    percent = (int)app->job_progress;
+    if (percent < 0)
+        percent = 0;
+    if (percent > 100)
+        percent = 100;
+    if (percent > 0) {
+        fill = bar;
+        fill.Width = bar.Width * (float)percent / 100.0f;
+        if (fill.Width < 6.0f)
+            fill.Width = 6.0f;
+        ui_fill_round(g, fill, 5.0f, C_PRIMARY);
+    }
+
+    swprintf(percent_text, 32, L"%d%%", percent);
+    ui_text(&app->ui, g, percent_text,
+            ui_rect(card.X + 28.0f, card.Y + 120.0f,
+                    card.Width - 56.0f, 18.0f),
+            app->ui.f10b, C_MUTED, UI_ALIGN_RIGHT);
+
+    cancel = ui_rect(card.X + card.Width - 28.0f - 88.0f,
+                     card.Y + card.Height - 52.0f, 88.0f, 32.0f);
+    ui_fill_round(g, cancel, 10.0f,
+                  app->hover == HIT_JOB_CANCEL ? C_PRIMARY : C_PRIMARY_SOFT);
+    ui_text(&app->ui, g, L"取消", cancel, app->ui.f11,
+            app->hover == HIT_JOB_CANCEL ? C_SURFACE : C_PRIMARY,
+            UI_ALIGN_CENTER);
+    app->r_job_cancel = cancel;
+    app_hit_add(app, HIT_JOB_CANCEL, cancel);
+}
+
 /* ------------------------------------------------------------------------- */
 /* Root                                                                      */
 /* ------------------------------------------------------------------------- */
@@ -1205,10 +1280,16 @@ void app_ui_render(App *app, GpGraphics *g)
         app_hit_clear(app);
         draw_modal(app, g);
     }
+    if (app->job_busy) {
+        app_hit_clear(app);
+        draw_job_overlay(app, g);
+    }
 }
 
 int app_ui_cursor(App *app)
 {
+    if (app->job_busy)
+        return app->hover == HIT_JOB_CANCEL ? 32649 : 32512;
     if (app->about)
         return app->hover != HIT_NONE ? 32649 : 32512;
     if (app->modal != 0) {

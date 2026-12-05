@@ -45,7 +45,8 @@ typedef enum {
     HIT_MODAL_CLOSE,
     HIT_MODAL_DONE,
     HIT_MODAL_FOLDER,
-    HIT_FILE_FOLDER
+    HIT_FILE_FOLDER,
+    HIT_JOB_CANCEL
 } HitId;
 
 typedef struct {
@@ -87,6 +88,7 @@ struct App {
     wchar_t   type_text[64];
     wchar_t   ext_text[32];
     uint64_t  file_size;
+    uint64_t  max_bytes;         /* P0-2: 默认 256 MB，可用 HUF_MAX_MB 覆盖 */
 
     /* Navigation and animation -------------------------------------------- */
     int       workbench;         /* start / dual-task workspace             */
@@ -98,6 +100,20 @@ struct App {
     float     modal_t;
     uint64_t  last_tick;
     int       timer_on;
+
+    /* Background job (P0-2) ------------------------------------------------ */
+    int       job_busy;
+    int       job_kind;              /* 1 open, 2 compress, 3 decompress     */
+    volatile LONG job_progress;      /* 0..100, written by worker             */
+    volatile LONG job_cancelled;     /* set by UI, polled by worker           */
+    int       job_pending_action;    /* 1 compress / 2 decompress after open  */
+    wchar_t   job_title[64];
+    wchar_t   job_detail[160];
+    RectF     r_job_cancel;
+    HANDLE    job_thread;
+    HANDLE    job_cancel;
+    void     *job;                   /* AppJob*, owned by app.c               */
+    void     *batch;                 /* AppBatch*, owned by app.c (P2-7)      */
 
     /* Interaction --------------------------------------------------------- */
     int       hover;

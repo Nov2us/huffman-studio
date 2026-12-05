@@ -643,7 +643,7 @@ int huf_archive_parse(const uint8_t *data, size_t size, HufArchive *archive,
 /* Decoding                                                                  */
 /* ------------------------------------------------------------------------- */
 
-int huf_decompress(const uint8_t *data, size_t size,
+int huf_decompress(const uint8_t *data, size_t size, size_t max_output,
                    uint8_t **out, size_t *out_size,
                    HufArchive *archive, char *err, size_t err_size)
 {
@@ -674,6 +674,15 @@ int huf_decompress(const uint8_t *data, size_t size,
     if (huf_archive_parse(data, size, info, err, err_size) != 0)
         return -1;
 
+    /*
+     * 任务 P1-6：先看调用方给的上限，再决定是否 malloc。
+     * 一个只有几十字节、头部却声称 256 MB 的坏归档会在这里被拒绝，
+     * 不会先分配一大块内存再失败。
+     */
+    if (info->original_size > (uint64_t)max_output) {
+        set_error(err, err_size, "解压结果超过允许的大小上限");
+        return -1;
+    }
     if (info->original_size > (uint64_t)SIZE_MAX) {
         set_error(err, err_size, "原始数据过大，当前平台无法解压");
         return -1;

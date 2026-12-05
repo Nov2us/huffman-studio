@@ -8,7 +8,9 @@
 ## 功能
 
 - **双工作区，拖入即执行**：左侧「压缩文件」、右侧「解压归档」各有一块虚线拖放区。把文件拖进压缩区松开即压缩，把 `.huf` 拖进解压区松开即解压；同时保留「选择文件 / 选择归档」的打开入口。
+- **批量队列**：一次可以拖入/多选多个文件，按顺序逐个处理，输出到源文件旁边（重名自动加序号），结束后汇总成功/失败数量。
 - **真实可用的压缩/解压**：自定义 `.huf` 归档格式，保存码长表、原始大小与 CRC32；解压后自动校验，损坏文件拒绝输出。
+- **后台任务**：打开、压缩、解压都在 worker 线程执行，界面显示进度和取消按钮，256 MB 文件处理时窗口不再假死；保存统一走同目录临时文件 + 原子替换，失败不会破坏旧档。
 - **压缩效果验证**：原始大小、归档大小、空间节省、压缩比、香农熵、平均码长、编码效率一次展示。
 - **全息哈夫曼树**：根居中的放射状树冠、靛蓝到青色的渐变枝干、多层导引环与节点辉光；TOP 5 字节高亮，悬停叶子查看字符、频率、码长和根到叶子的完整编码，支持缩放、平移与自适应。
 - **规范编码表**：按频率降序显示字节、字符、频率、概率、二进制编码与码长，支持滚动和复制为 TSV。
@@ -21,17 +23,20 @@
 环境：Windows 10/11 + MinGW-w64（gcc、windres）。项目在 gcc 16.2 上开发验证。
 
 ```powershell
-cd D:\Study\DSH\huffman-studio
+# 在仓库根目录执行（不要照抄作者机器上的绝对路径）
 powershell -NoProfile -ExecutionPolicy Bypass -File .\build.ps1          # 生成 dist\huffman_studio.exe
-powershell -NoProfile -ExecutionPolicy Bypass -File .\build.ps1 -Test    # 额外编译并运行 2211 项核心测试
+powershell -NoProfile -ExecutionPolicy Bypass -File .\build.ps1 -Test    # 额外编译并运行全部回归测试
 powershell -NoProfile -ExecutionPolicy Bypass -File .\build.ps1 -Run     # 构建后启动程序
 ```
 
 如果 `gcc` 不在 PATH：
 
 ```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File .\build.ps1 -Gcc "D:\Study\111\w64devkit\bin\gcc.exe"
+powershell -NoProfile -ExecutionPolicy Bypass -File .\build.ps1 -Gcc "C:\w64devkit\bin\gcc.exe"
 ```
+
+`-Test` 现在会运行三组测试：Huffman 核心正确性、`file_io` 原子写失败回归、
+以及“打开文件不提前编码”的 headless 懒加载回归。
 
 ## 使用
 
@@ -41,8 +46,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\build.ps1 -Gcc "D:\Study\1
 .\dist\huffman_studio.exe
 ```
 
-1. 把普通文件拖入左侧「压缩文件」虚线框，松开后选择保存位置，得到 `.huf`；也可以点击「选择文件」。
-2. 把 `.huf` 拖入右侧「解压归档」虚线框，松开后选择输出位置；程序校验 CRC32 后还原原始文件。
+1. 把普通文件拖入左侧「压缩文件」虚线框，松开后选择保存位置，得到 `.huf`；也可以点击「选择文件」。一次拖入多个文件时进入批量模式，自动写 `源文件名.huf`，不再逐个弹保存框。
+2. 把 `.huf` 拖入右侧「解压归档」虚线框，松开后选择输出位置；程序校验 CRC32 后还原原始文件。批量拖入多个 `.huf` 时自动还原到同目录。
 3. 文档打开后，在「压缩概览 / 哈夫曼树 / 编码表」之间切换，观察统计与编码；右上角的上下文按钮可再次压缩或解压。
 4. 侧栏「关于软件」打开全窗口介绍页，`Esc` 或左上角按钮返回。
 
@@ -52,18 +57,24 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\build.ps1 -Gcc "D:\Study\1
 | --- | --- |
 | `Ctrl+O` | 打开文件 |
 | `Ctrl+S` | 保存/导出 |
-| `Ctrl+D` | 载入示例 |
+| `Ctrl+D` | 解压归档 |
 | `Ctrl+C` | 在编码表页复制 TSV |
 | `Ctrl+1/2/3` | 切换概览、树、编码表 |
 | `F1` | 关于软件 |
 | `Esc` | 关闭弹窗 / 返回工作台 |
 
-文件大小上限为 **256 MB**（界面会直接拒绝更大的输入，避免一次性读入造成内存压力）。
+文件大小默认上限为 **256 MB**（超过会在分配内存前拒绝，避免一次性读入造成内存压力）。如需处理更大的本地文件，可在启动前设置环境变量 `HUF_MAX_MB`（1–4096），例如：
+
+```powershell
+$env:HUF_MAX_MB = "512"
+.\dist\huffman_studio.exe
+```
 
 ## 设计与实现文档
 
 - [设计报告（Word）](docs/课程设计报告.docx)
 - [设计报告（PDF）](docs/课程设计报告.pdf)
+- [本次任务实现说明（中文，含代码标注索引）](docs/任务实现说明.md)
 
 报告包含需求分析、算法原理、数据结构、归档格式、界面设计、测试结果与截图。
 
@@ -162,9 +173,13 @@ src/main.c                  Win32 窗口、DPI、拖放、headless 渲染
 - 300 组随机频率分布 fuzz；
 - 每一个单 bit 损坏、每一种截断、尾部多余字节；
 - 8 MiB 数据性能测试；
-- 压缩 → 归档 → 解压 → 逐字节比对。
+- 压缩 → 归档 → 解压 → 逐字节比对；
+- 原子写失败注入：目标已存在时写到第 0/1/中间字节失败，旧档必须不变；
+- 打开普通文件时不提前生成位流（懒加载）；
+- 后台线程：打开、压缩、解压、进度到 100、join 后状态复位；
+- 批量队列：3 个文件一次拖入，逐个生成 `.huf`。
 
-当前结果：**2211 checks, 0 failure(s)**；8 MiB 数据压缩约 160–170 MiB/s、解压约 90–92 MiB/s（本机 gcc 16.2 `-O2`）。
+当前结果：**2219 项核心检查 + 30 项原子写检查 + headless 懒加载/后台任务/批量队列 smoke test，全部通过**；8 MiB 数据压缩约 130–150 MiB/s、解压约 80–90 MiB/s（本机 `-O2` 构建；不同机器/编译器版本会有差异）。
 
 ## 无界面截图（用于文档）
 

@@ -98,8 +98,13 @@ int huf_archive_parse(const uint8_t *data, size_t size, HufArchive *archive,
 /*
  * Decode a complete archive.  The output is malloc'ed (never NULL on success,
  * even for an empty output) and verified against the stored CRC32.
+ *
+ * max_output is a hard upper bound chosen by the caller.  The core checks
+ * the header against it *before* allocating memory, so a tiny forged archive
+ * cannot make the process reserve a huge buffer.  Pass SIZE_MAX only when the
+ * caller really has no limit.
  */
-int huf_decompress(const uint8_t *data, size_t size,
+int huf_decompress(const uint8_t *data, size_t size, size_t max_output,
                    uint8_t **out, size_t *out_size,
                    HufArchive *archive, char *err, size_t err_size);
 
