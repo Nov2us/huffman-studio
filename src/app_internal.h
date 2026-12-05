@@ -88,6 +88,7 @@ struct App {
     wchar_t   type_text[64];
     wchar_t   ext_text[32];
     uint64_t  file_size;
+    uint64_t  max_bytes;         /* P0-2: 默认 256 MB，可用 HUF_MAX_MB 覆盖 */
 
     /* Navigation and animation -------------------------------------------- */
     int       workbench;         /* start / dual-task workspace             */

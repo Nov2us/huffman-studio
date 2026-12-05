@@ -63,7 +63,12 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\build.ps1 -Gcc "C:\w64devk
 | `F1` | 关于软件 |
 | `Esc` | 关闭弹窗 / 返回工作台 |
 
-文件大小上限为 **256 MB**（界面会直接拒绝更大的输入，避免一次性读入造成内存压力）。
+文件大小默认上限为 **256 MB**（超过会在分配内存前拒绝，避免一次性读入造成内存压力）。如需处理更大的本地文件，可在启动前设置环境变量 `HUF_MAX_MB`（1–4096），例如：
+
+```powershell
+$env:HUF_MAX_MB = "512"
+.\dist\huffman_studio.exe
+```
 
 ## 设计与实现文档
 

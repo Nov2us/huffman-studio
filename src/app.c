@@ -273,7 +273,7 @@ static void make_type_text(App *app)
 /* ------------------------------------------------------------------------- */
 
 static int read_whole_file(const wchar_t *path, uint8_t **out, size_t *out_size,
-                           wchar_t *err, size_t err_count)
+                           uint64_t max_bytes, wchar_t *err, size_t err_count)
 {
     HANDLE file;
     LARGE_INTEGER size;
@@ -295,10 +295,12 @@ static int read_whole_file(const wchar_t *path, uint8_t **out, size_t *out_size,
         swprintf(err, err_count, L"无法读取文件大小。");
         return -1;
     }
-    if (size.QuadPart < 0 || (uint64_t)size.QuadPart > APP_MAX_BYTES) {
+    if (size.QuadPart < 0 || (uint64_t)size.QuadPart > max_bytes) {
         CloseHandle(file);
         swprintf(err, err_count,
-                 L"文件超过 256 MB，当前版本暂时只处理这个范围。");
+                 L"文件超过 %llu MB，当前上限为 %llu MB。",
+                 (unsigned long long)((uint64_t)size.QuadPart / (1024u * 1024u)),
+                 (unsigned long long)(max_bytes / (1024u * 1024u)));
         return -1;
     }
     data = (uint8_t *)malloc((size_t)(size.QuadPart ? size.QuadPart : 1));
@@ -544,7 +546,7 @@ static int loaded_build_plain(Loaded *doc, uint8_t *raw, size_t raw_size,
 }
 
 static int loaded_build_archive(Loaded *doc, uint8_t *raw, size_t raw_size,
-                                char *err, size_t err_count)
+                                uint64_t max_bytes, char *err, size_t err_count)
 {
     HufArchive check;
     doc->raw = raw;
@@ -555,14 +557,15 @@ static int loaded_build_archive(Loaded *doc, uint8_t *raw, size_t raw_size,
 
     if (huf_archive_parse(raw, raw_size, &check, err, err_count) != 0)
         return -1;
-    if (check.original_size > APP_MAX_BYTES) {
+    if (check.original_size > max_bytes) {
         snprintf(err, err_count,
-                 "归档声明的原始大小为 %llu 字节，超过本程序的 256 MB 上限。",
-                 (unsigned long long)check.original_size);
+                 "归档声明的原始大小为 %llu 字节，超过当前 %llu MB 上限。",
+                 (unsigned long long)check.original_size,
+                 (unsigned long long)(max_bytes / (1024u * 1024u)));
         return -1;
     }
-    /* P1-6：把应用层的 256 MB 上限交给核心层，分配内存前校验。 */
-    if (huf_decompress(raw, raw_size, (size_t)APP_MAX_BYTES,
+    /* P1-6：把应用层上限交给核心层，分配内存前校验。 */
+    if (huf_decompress(raw, raw_size, (size_t)max_bytes,
                        &doc->original, &doc->original_size,
                        &doc->meta, err, err_count) != 0)
         return -1;
@@ -690,7 +693,8 @@ static int app_load_path_sync(App *app, const wchar_t *path)
     int treat_archive;
     wchar_t ext[32];
 
-    if (read_whole_file(path, &raw, &raw_size, werr, 512) != 0) {
+    if (read_whole_file(path, &raw, &raw_size, app->max_bytes,
+                        werr, 512) != 0) {
         app_toast(app, werr, 1);
         return 0;
     }
@@ -700,7 +704,8 @@ static int app_load_path_sync(App *app, const wchar_t *path)
 
     memset(&doc, 0, sizeof(doc));
     if (treat_archive) {
-        if (loaded_build_archive(&doc, raw, raw_size, err, sizeof(err)) != 0) {
+        if (loaded_build_archive(&doc, raw, raw_size, app->max_bytes,
+                                 err, sizeof(err)) != 0) {
             loaded_release(&doc);
             app_utf8_to_wide(err, werr, 512);
             if (werr[0] == 0)
@@ -831,7 +836,8 @@ static unsigned __stdcall app_job_thread(void *param)
         wchar_t ext[32];
 
         job_report(job, 5);
-        if (read_whole_file(job->path, &raw, &raw_size, werr, 512) != 0) {
+        if (read_whole_file(job->path, &raw, &raw_size, app->max_bytes,
+                            werr, 512) != 0) {
             job_set_error(job, werr);
             goto finished;
         }
@@ -849,8 +855,8 @@ static unsigned __stdcall app_job_thread(void *param)
 
         memset(&doc, 0, sizeof(doc));
         if (treat_archive) {
-            if (loaded_build_archive(&doc, raw, raw_size, nerr,
-                                     sizeof(nerr)) != 0) {
+            if (loaded_build_archive(&doc, raw, raw_size, app->max_bytes,
+                                     nerr, sizeof(nerr)) != 0) {
                 loaded_release(&doc);
                 job_set_error_narrow(job, nerr,
                                      L"不是有效的 Huffman 归档。");
@@ -2321,6 +2327,23 @@ void app_key_down(App *app, WPARAM key)
 /* Lifecycle and animation                                                   */
 /* ------------------------------------------------------------------------- */
 
+/*
+ * P0-2：默认 256 MB；需要处理更大的本地文件时，可设置环境变量
+ * HUF_MAX_MB（1..4096）后启动程序。上限仍会在分配内存前检查。
+ */
+static uint64_t app_read_max_bytes(void)
+{
+    wchar_t text[32];
+    DWORD n = GetEnvironmentVariableW(L"HUF_MAX_MB", text, 32);
+    if (n > 0 && n < 32) {
+        wchar_t *end = NULL;
+        unsigned long mb = wcstoul(text, &end, 10);
+        if (end != text && mb >= 1 && mb <= 4096)
+            return (uint64_t)mb * 1024u * 1024u;
+    }
+    return APP_MAX_BYTES;
+}
+
 App *app_create(HWND hwnd, float dpi, int width, int height)
 {
     App *app = (App *)calloc(1, sizeof(App));
@@ -2331,6 +2354,7 @@ App *app_create(HWND hwnd, float dpi, int width, int height)
     app->dpi = dpi > 0 ? dpi : 96.0f;
     app->width = width > 0 ? width : 1240;
     app->height = height > 0 ? height : 800;
+    app->max_bytes = app_read_max_bytes();
     app->tab = 0;
     app->tab_pos = 0;
     app->modal = 0;
