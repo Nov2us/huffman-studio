@@ -304,15 +304,39 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         return 0;
     case WM_DROPFILES: {
         HDROP drop = (HDROP)wp;
-        wchar_t path[32768];
+        UINT count = DragQueryFileW(drop, 0xFFFFFFFF, NULL, 0);
         POINT pt;
         UINT dpi = window_dpi(hwnd);
-        if (DragQueryFileW(drop, 0, path, 32768) > 0 && g_app != NULL) {
-            DragQueryPoint(drop, &pt);
-            app_drop_file_at(g_app, path,
-                             (float)pt.x * 96.0f / (float)dpi,
-                             (float)pt.y * 96.0f / (float)dpi);
-            SetForegroundWindow(hwnd);
+
+        if (count > 0 && g_app != NULL) {
+            wchar_t **paths = (wchar_t **)calloc(count, sizeof(wchar_t *));
+            UINT i;
+            int built = 0;
+
+            if (paths != NULL) {
+                for (i = 0; i < count; ++i) {
+                    paths[i] = (wchar_t *)malloc(32768 * sizeof(wchar_t));
+                    if (paths[i] == NULL)
+                        break;
+                    if (DragQueryFileW(drop, i, paths[i], 32768) == 0)
+                        break;
+                    ++built;
+                }
+            }
+
+            if (built > 0) {
+                DragQueryPoint(drop, &pt);
+                app_drop_files_at(g_app, (const wchar_t **)paths, built,
+                                  (float)pt.x * 96.0f / (float)dpi,
+                                  (float)pt.y * 96.0f / (float)dpi);
+                SetForegroundWindow(hwnd);
+            }
+
+            if (paths != NULL) {
+                for (i = 0; i < count; ++i)
+                    free(paths[i]);
+                free(paths);
+            }
         }
         DragFinish(drop);
         return 0;

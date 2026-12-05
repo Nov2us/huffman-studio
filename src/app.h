@@ -34,6 +34,10 @@ void app_compress_to_path(App *app, const wchar_t *out_path);
 void app_decompress_to_path(App *app, const wchar_t *out_path);
 void app_drop_file(App *app, const wchar_t *path);
 void app_drop_file_at(App *app, const wchar_t *path, float x, float y);
+/* P2-7：批量拖放/多选。zone: 0 自动判断，1 压缩，2 解压。 */
+void app_drop_files_at(App *app, const wchar_t **paths, int count,
+                       float x, float y);
+void app_drop_files(App *app, const wchar_t **paths, int count, int zone);
 
 /*
  * P0-2：后台任务消息。worker 只 PostMessage 数值，不直接碰 UI。

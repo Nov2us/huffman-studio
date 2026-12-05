@@ -758,6 +758,20 @@ typedef struct {
     wchar_t        err[512];
 } AppJob;
 
+/* P2-7：一次拖入多个文件时的队列。 */
+typedef struct {
+    wchar_t      **paths;
+    int            count;
+    int            index;
+    int            zone;       /* 0 auto, 1 compress, 2 decompress */
+    int            action;     /* action for the current path      */
+    int            phase;      /* 0 opening, 1 writing             */
+    int            success;
+    int            failed;
+    int            cancelled;
+    wchar_t        first_error[512];
+} AppBatch;
+
 static void job_release(AppJob *job)
 {
     if (job == NULL)
@@ -1017,12 +1031,17 @@ void app_cancel_job(App *app)
 {
     if (app == NULL || !app->job_busy || app->job_cancel == NULL)
         return;
+    if (app->batch != NULL)
+        ((AppBatch *)app->batch)->cancelled = 1;
     InterlockedExchange(&app->job_cancelled, 1);
     SetEvent(app->job_cancel);
     wcsncpy(app->job_detail, L"正在取消，请稍候…", 159);
     app->job_detail[159] = 0;
     app_kick(app);
 }
+
+static void app_batch_handle_done(App *app, AppJob *job);
+static void app_batch_free(AppBatch *batch);
 
 void app_job_done(App *app)
 {
@@ -1053,6 +1072,20 @@ void app_job_done(App *app)
     pending = job->pending_action;
     ok = job->ok;
     cancelled = (int)InterlockedCompareExchange(&app->job_cancelled, 0, 0);
+
+    if (app->batch != NULL) {
+        /*
+         * P2-7：批量队列自己决定下一步。先清掉当前任务的进度，
+         * 再让 batch handler 启动下一项；它会把 job_busy 重新置 1。
+         */
+        InterlockedExchange(&app->job_progress, 0);
+        InterlockedExchange(&app->job_cancelled, 0);
+        app_batch_handle_done(app, job);
+        job_release(job);
+        free(job);
+        app_kick(app);
+        return;
+    }
 
     if (ok) {
         if (kind == APP_JOB_OPEN) {
@@ -1118,6 +1151,261 @@ void app_job_done(App *app)
     }
 }
 
+/* ------------------------------------------------------------------------- */
+/* P2-7: batch queue                                                         */
+/* ------------------------------------------------------------------------- */
+
+static void app_batch_free(AppBatch *batch)
+{
+    int i;
+    if (batch == NULL)
+        return;
+    if (batch->paths != NULL) {
+        for (i = 0; i < batch->count; ++i)
+            free(batch->paths[i]);
+        free(batch->paths);
+    }
+    free(batch);
+}
+
+static int batch_path_exists(const wchar_t *path)
+{
+    return GetFileAttributesW(path) != INVALID_FILE_ATTRIBUTES;
+}
+
+/*
+ * 批量模式的输出不加保存对话框：
+ *   压缩 -> 源文件.huf；重名时 source (2).huf
+ *   解压 -> 去掉 .huf；重名时 name (2)
+ * 这样拖 10 个文件不会弹 10 次保存框。
+ */
+static void batch_output_path(const wchar_t *source, int action,
+                              wchar_t *out, size_t count)
+{
+    int n;
+    if (action == 1) {
+        for (n = 1; n < 1000; ++n) {
+            if (n == 1)
+                swprintf(out, count, L"%ls.huf", source);
+            else
+                swprintf(out, count, L"%ls (%d).huf", source, n);
+            if (!batch_path_exists(out))
+                return;
+        }
+    } else {
+        wchar_t base[32768];
+        size_t len;
+        wcsncpy(base, source, 32767);
+        base[32767] = 0;
+        len = wcslen(base);
+        if (len > 4 && _wcsicmp(base + len - 4, L".huf") == 0)
+            base[len - 4] = 0;
+        if (base[0] == 0)
+            wcscpy(base, L"decompressed");
+        for (n = 1; n < 1000; ++n) {
+            if (n == 1)
+                swprintf(out, count, L"%ls", base);
+            else
+                swprintf(out, count, L"%ls (%d)", base, n);
+            if (!batch_path_exists(out))
+                return;
+        }
+        swprintf(out, count, L"%ls.out", base);
+    }
+}
+
+static int batch_action_for(const wchar_t *path, int zone)
+{
+    wchar_t ext[32];
+    int is_huf;
+    path_extension(path, ext, 32);
+    is_huf = _wcsicmp(ext, L"HUF") == 0;
+    if (zone == 1)
+        return is_huf ? 0 : 1;
+    if (zone == 2)
+        return is_huf ? 2 : 0;
+    return is_huf ? 2 : 1;
+}
+
+static void app_batch_update_title(App *app)
+{
+    AppBatch *batch = (AppBatch *)app->batch;
+    const wchar_t *name;
+    if (batch == NULL || batch->index < 0 || batch->index >= batch->count)
+        return;
+    swprintf(app->job_title, 64, L"批量%ls %d/%d",
+             batch->action == 1 ? L"压缩" : L"解压",
+             batch->index + 1, batch->count);
+    app->job_title[63] = 0;
+    name = job_file_name(batch->paths[batch->index]);
+    swprintf(app->job_detail, 160, L"第 %d/%d 个 · %ls",
+             batch->index + 1, batch->count, name);
+    app->job_detail[159] = 0;
+}
+
+static void app_batch_finish(App *app, int cancelled)
+{
+    AppBatch *batch = (AppBatch *)app->batch;
+    wchar_t msg[640];
+    int success;
+    int failed;
+
+    if (batch == NULL)
+        return;
+    success = batch->success;
+    failed = batch->failed;
+
+    if (cancelled || batch->cancelled) {
+        swprintf(msg, 640, L"批量任务已取消：成功 %d 个，失败 %d 个。",
+                 success, failed);
+    } else if (failed > 0) {
+        swprintf(msg, 640, L"批量完成：成功 %d 个，失败 %d 个。%ls",
+                 success, failed,
+                 batch->first_error[0] ? batch->first_error : L"");
+    } else {
+        swprintf(msg, 640, L"批量完成：%d 个文件全部成功。", success);
+    }
+
+    app->batch = NULL;
+    app_batch_free(batch);
+    app->job_busy = 0;
+    app->job = NULL;
+    app_toast(app, msg, 0);
+    app_kick(app);
+}
+
+static void app_batch_next(App *app)
+{
+    AppBatch *batch = (AppBatch *)app->batch;
+
+    if (batch == NULL)
+        return;
+    if (batch->cancelled) {
+        app_batch_finish(app, 1);
+        return;
+    }
+
+    while (batch->index < batch->count) {
+        const wchar_t *path = batch->paths[batch->index];
+        int action = batch_action_for(path, batch->zone);
+        int rc;
+
+        if (action == 0) {
+            ++batch->failed;
+            if (batch->first_error[0] == 0)
+                wcsncpy(batch->first_error,
+                        L"有文件类型与拖放区域不匹配。", 511);
+            ++batch->index;
+            continue;
+        }
+
+        batch->action = action;
+        batch->phase = 0;
+        rc = app_start_job(app, APP_JOB_OPEN, path, NULL, 0);
+        if (rc != 1) {
+            ++batch->failed;
+            if (batch->first_error[0] == 0)
+                wcsncpy(batch->first_error, L"无法启动后台任务。", 511);
+            ++batch->index;
+            continue;
+        }
+        app_batch_update_title(app);
+        return;
+    }
+
+    app_batch_finish(app, 0);
+}
+
+static void app_batch_handle_done(App *app, AppJob *job)
+{
+    AppBatch *batch = (AppBatch *)app->batch;
+
+    if (batch == NULL)
+        return;
+
+    if (batch->cancelled) {
+        app_batch_finish(app, 1);
+        return;
+    }
+
+    if (!job->ok) {
+        ++batch->failed;
+        if (batch->first_error[0] == 0) {
+            wcsncpy(batch->first_error,
+                    job->err[0] ? job->err : L"操作失败。", 511);
+            batch->first_error[511] = 0;
+        }
+        ++batch->index;
+        app_batch_next(app);
+        return;
+    }
+
+    if (job->kind == APP_JOB_OPEN) {
+        wchar_t out[32768];
+
+        app_commit_document(app, &job->doc, job->path, NULL, 0);
+        batch->phase = 1;
+        batch_output_path(job->path, batch->action, out, 32768);
+
+        if (batch->action == 1)
+            app_compress_to_path(app, out);
+        else
+            app_decompress_to_path(app, out);
+
+        if (!app->job_busy) {
+            ++batch->failed;
+            if (batch->first_error[0] == 0)
+                wcsncpy(batch->first_error, L"无法启动写入任务。", 511);
+            ++batch->index;
+            app_batch_next(app);
+            return;
+        }
+        app_batch_update_title(app);
+        return;
+    }
+
+    ++batch->success;
+    ++batch->index;
+    app_batch_next(app);
+}
+
+static void app_batch_start(App *app, const wchar_t **paths, int count, int zone)
+{
+    AppBatch *batch;
+    int i;
+
+    if (app == NULL || paths == NULL || count <= 0)
+        return;
+    if (app->job_busy || app->batch != NULL) {
+        app_toast(app, L"正在处理上一个任务，请稍候。", 0);
+        return;
+    }
+
+    batch = (AppBatch *)calloc(1, sizeof(*batch));
+    if (batch == NULL)
+        return;
+    batch->paths = (wchar_t **)calloc((size_t)count, sizeof(wchar_t *));
+    if (batch->paths == NULL) {
+        free(batch);
+        return;
+    }
+    batch->count = count;
+    batch->zone = zone;
+    for (i = 0; i < count; ++i) {
+        batch->paths[i] = _wcsdup(paths[i]);
+        if (batch->paths[i] == NULL) {
+            batch->count = i;
+            app_batch_free(batch);
+            app_toast(app, L"内存不足，无法创建批量队列。", 1);
+            return;
+        }
+    }
+
+    app->batch = batch;
+    app->job_busy = 0;
+    app_batch_next(app);
+}
+
 static void app_open_path_ex(App *app, const wchar_t *path, int pending_action)
 {
     if (app == NULL || path == NULL || path[0] == 0)
@@ -1142,7 +1430,7 @@ void app_open_path(App *app, const wchar_t *path)
 static void open_file_dialog(App *app, int mode)
 {
     OPENFILENAMEW ofn;
-    wchar_t file[32768];
+    wchar_t file[65536];
     static const wchar_t all_filter[] =
         L"支持的文件\0*.huf;*.txt;*.md;*.c;*.h;*.cpp;*.csv;*.json;*.xml;*.log;*.ini\0"
         L"HUF 归档\0*.huf\0所有文件\0*.*\0\0";
@@ -1159,7 +1447,7 @@ static void open_file_dialog(App *app, int mode)
     }
     if (app->hwnd == NULL)
         return;
-    file[0] = 0;
+    memset(file, 0, sizeof(file));
     memset(&ofn, 0, sizeof(ofn));
     ofn.lStructSize = sizeof(ofn);
     ofn.hwndOwner = app->hwnd;
@@ -1167,15 +1455,61 @@ static void open_file_dialog(App *app, int mode)
                                    : (mode == 2 ? plain_filter : all_filter);
     ofn.nFilterIndex = 1;
     ofn.lpstrFile = file;
-    ofn.nMaxFile = 32768;
+    ofn.nMaxFile = 65536;
     ofn.lpstrTitle = archive_only ? L"选择要解压的 HUF 归档"
                                   : (mode == 2 ? L"选择要压缩的文件"
                                                : L"打开文件");
     ofn.lpstrInitialDir = app->dir[0] ? app->dir : NULL;
     ofn.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_EXPLORER |
                 OFN_NOCHANGEDIR;
+    /* P2-7：压缩/解压对话框允许一次选多个；普通“打开”仍保持单选。 */
+    if (mode == 1 || mode == 2)
+        ofn.Flags |= OFN_ALLOWMULTISELECT;
+
     if (GetOpenFileNameW(&ofn)) {
+        size_t first_len = wcslen(file);
         wchar_t ext[32];
+
+        /*
+         * 多选时 Windows 返回 "目录\0文件1\0文件2\0\0"；
+         * 单选时返回完整路径，file[first_len + 1] 为 0。
+         */
+        if ((mode == 1 || mode == 2) &&
+            first_len + 1 < 65536 && file[first_len + 1] != 0) {
+            wchar_t **paths = NULL;
+            int count = 0;
+            int capacity = 0;
+            wchar_t *p = file + first_len + 1;
+
+            while (*p != 0) {
+                wchar_t *full;
+                if (count == capacity) {
+                    int next = capacity ? capacity * 2 : 16;
+                    wchar_t **grown = (wchar_t **)realloc(
+                        paths, (size_t)next * sizeof(wchar_t *));
+                    if (grown == NULL)
+                        break;
+                    paths = grown;
+                    capacity = next;
+                }
+                full = (wchar_t *)malloc(32768 * sizeof(wchar_t));
+                if (full == NULL)
+                    break;
+                swprintf(full, 32768, L"%ls\\%ls", file, p);
+                paths[count++] = full;
+                p += wcslen(p) + 1;
+            }
+
+            if (count > 0) {
+                app_drop_files(app, (const wchar_t **)paths, count,
+                               mode == 2 ? 1 : 2);
+            }
+            while (count > 0)
+                free(paths[--count]);
+            free(paths);
+            return;
+        }
+
         path_extension(file, ext, 32);
         if (mode == 1 && _wcsicmp(ext, L"HUF") != 0) {
             app_toast(app, L"这里需要 .huf 归档文件。", 1);
@@ -1275,6 +1609,46 @@ void app_drop_file_at(App *app, const wchar_t *path, float x, float y)
 void app_drop_file(App *app, const wchar_t *path)
 {
     app_drop_file_at(app, path, -1.0f, -1.0f);
+}
+
+void app_drop_files_at(App *app, const wchar_t **paths, int count,
+                       float x, float y)
+{
+    int zone = 0;
+
+    if (app == NULL || paths == NULL || count <= 0)
+        return;
+    if (app->job_busy || app->batch != NULL) {
+        app_toast(app, L"正在处理上一个任务，请稍候。", 0);
+        return;
+    }
+    if (count == 1) {
+        app_drop_file_at(app, paths[0], x, y);
+        return;
+    }
+
+    if (x >= 0.0f && y >= 0.0f) {
+        if (ui_contains(app->r_drop_compress, x, y))
+            zone = 1;
+        else if (ui_contains(app->r_drop_decompress, x, y))
+            zone = 2;
+    }
+    app_batch_start(app, paths, count, zone);
+}
+
+void app_drop_files(App *app, const wchar_t **paths, int count, int zone)
+{
+    if (app == NULL || paths == NULL || count <= 0)
+        return;
+    if (app->job_busy || app->batch != NULL) {
+        app_toast(app, L"正在处理上一个任务，请稍候。", 0);
+        return;
+    }
+    if (count == 1) {
+        app_open_path_ex(app, paths[0], zone);
+        return;
+    }
+    app_batch_start(app, paths, count, zone);
 }
 
 /* ------------------------------------------------------------------------- */
@@ -1997,6 +2371,10 @@ void app_destroy(App *app)
         job_release((AppJob *)app->job);
         free(app->job);
         app->job = NULL;
+    }
+    if (app->batch != NULL) {
+        app_batch_free((AppBatch *)app->batch);
+        app->batch = NULL;
     }
     app->job_busy = 0;
 

@@ -112,6 +112,7 @@ struct App {
     HANDLE    job_thread;
     HANDLE    job_cancel;
     void     *job;                   /* AppJob*, owned by app.c               */
+    void     *batch;                 /* AppBatch*, owned by app.c (P2-7)      */
 
     /* Interaction --------------------------------------------------------- */
     int       hover;

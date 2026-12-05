@@ -114,6 +114,17 @@ if ($Test) {
     if ($LASTEXITCODE -ne 0) { throw "app job test link failed" }
     & build\test_app_job.exe
     if ($LASTEXITCODE -ne 0) { throw "app job test failed" }
+
+    Write-Host "==> running batch-queue test" -ForegroundColor Cyan
+    & $gcc @cflags -c tests\test_app_batch.c -o build\test_app_batch.o
+    if ($LASTEXITCODE -ne 0) { throw "app batch test compile failed" }
+    & $gcc -std=c11 -O2 -static `
+        build\huffman.o build\file_io.o build\ui.o build\app.o build\app_ui.o `
+        build\test_app_batch.o -o build\test_app_batch.exe `
+        -lgdiplus -lcomdlg32 -lshell32 -lshlwapi -ldwmapi -lole32 -luuid -lcomctl32
+    if ($LASTEXITCODE -ne 0) { throw "app batch test link failed" }
+    & build\test_app_batch.exe
+    if ($LASTEXITCODE -ne 0) { throw "app batch test failed" }
 }
 
 if ($Run) {
