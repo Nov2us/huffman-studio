@@ -1021,7 +1021,14 @@ static void draw_overview(App *app, GpGraphics *g, const Layout *l)
                 L"压缩后反而更大：数据接近随机，固定文件头抵消了编码收益。",
                 255);
     }
-    swprintf(line2, 256, L"平均每个字节 %.2f bit · 文件头 %llu B · 校验通过",
+    /*
+     * P3-11：普通文件只是计算了 CRC32，并没有和任何“原始数据”比对，
+     * 不能写成“校验通过”。归档文件才是真的校验过。
+     */
+    swprintf(line2, 256,
+             app->is_archive
+                 ? L"平均每个字节 %.2f bit · 文件头 %llu B · CRC32 已校验"
+                 : L"平均每个字节 %.2f bit · 文件头 %llu B · CRC32 已计算",
              (double)app->tree.avg_code_len,
              (unsigned long long)app->tree.header_bytes);
     ui_text(&app->ui, g, line1,

@@ -21,17 +21,20 @@
 环境：Windows 10/11 + MinGW-w64（gcc、windres）。项目在 gcc 16.2 上开发验证。
 
 ```powershell
-cd D:\Study\DSH\huffman-studio
+# 在仓库根目录执行（不要照抄作者机器上的绝对路径）
 powershell -NoProfile -ExecutionPolicy Bypass -File .\build.ps1          # 生成 dist\huffman_studio.exe
-powershell -NoProfile -ExecutionPolicy Bypass -File .\build.ps1 -Test    # 额外编译并运行 2211 项核心测试
+powershell -NoProfile -ExecutionPolicy Bypass -File .\build.ps1 -Test    # 额外编译并运行全部回归测试
 powershell -NoProfile -ExecutionPolicy Bypass -File .\build.ps1 -Run     # 构建后启动程序
 ```
 
 如果 `gcc` 不在 PATH：
 
 ```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File .\build.ps1 -Gcc "D:\Study\111\w64devkit\bin\gcc.exe"
+powershell -NoProfile -ExecutionPolicy Bypass -File .\build.ps1 -Gcc "C:\w64devkit\bin\gcc.exe"
 ```
+
+`-Test` 现在会运行三组测试：Huffman 核心正确性、`file_io` 原子写失败回归、
+以及“打开文件不提前编码”的 headless 懒加载回归。
 
 ## 使用
 
@@ -52,7 +55,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\build.ps1 -Gcc "D:\Study\1
 | --- | --- |
 | `Ctrl+O` | 打开文件 |
 | `Ctrl+S` | 保存/导出 |
-| `Ctrl+D` | 载入示例 |
+| `Ctrl+D` | 解压归档 |
 | `Ctrl+C` | 在编码表页复制 TSV |
 | `Ctrl+1/2/3` | 切换概览、树、编码表 |
 | `F1` | 关于软件 |
@@ -164,7 +167,7 @@ src/main.c                  Win32 窗口、DPI、拖放、headless 渲染
 - 8 MiB 数据性能测试；
 - 压缩 → 归档 → 解压 → 逐字节比对。
 
-当前结果：**2211 checks, 0 failure(s)**；8 MiB 数据压缩约 160–170 MiB/s、解压约 90–92 MiB/s（本机 gcc 16.2 `-O2`）。
+当前结果：**2219 项核心检查 + 30 项原子写检查 + headless 懒加载检查，0 failure**；8 MiB 数据压缩约 130–150 MiB/s、解压约 80–90 MiB/s（本机 `-O2` 构建；不同机器/编译器版本会有差异）。
 
 ## 无界面截图（用于文档）
 

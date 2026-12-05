@@ -1,0 +1,25 @@
+name: build-and-test
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up MinGW-w64
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: MINGW64
+          update: true
+          install: mingw-w64-x86_64-gcc
+
+      - name: Build and run regression tests
+        shell: powershell
+        run: |
+          .\build.ps1 -Gcc "C:\msys64\mingw64\bin\gcc.exe" -Test

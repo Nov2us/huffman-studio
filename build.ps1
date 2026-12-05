@@ -28,7 +28,7 @@ function Find-Gcc {
     $cmd = Get-Command gcc -ErrorAction SilentlyContinue
     if ($cmd) { return $cmd.Source }
     $fallbacks = @(
-        "D:\Study\111\w64devkit\bin\gcc.exe",
+        "C:\w64devkit\bin\gcc.exe",
         "C:\mingw64\bin\gcc.exe",
         "C:\msys64\mingw64\bin\gcc.exe"
     )

@@ -153,8 +153,13 @@ void app_hit_clear(App *app)
 
 void app_hit_add(App *app, int id, RectF rect)
 {
-    if (app->hit_count >= APP_MAX_HITS || id == HIT_NONE)
+    if (id == HIT_NONE)
         return;
+    if (app->hit_count >= APP_MAX_HITS) {
+        /* P3-11：不再静默丢弃，调试时能看到是哪个命中区没登记。 */
+        OutputDebugStringW(L"[hits] APP_MAX_HITS reached; click target dropped\n");
+        return;
+    }
     app->hits[app->hit_count].id = id;
     app->hits[app->hit_count].rect = rect;
     ++app->hit_count;
