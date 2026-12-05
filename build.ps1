@@ -54,7 +54,7 @@ $cflags = @(
 )
 
 Write-Host "==> compiling C sources" -ForegroundColor Cyan
-foreach ($name in @("huffman", "ui", "app", "app_ui", "main")) {
+foreach ($name in @("huffman", "file_io", "ui", "app", "app_ui", "main")) {
     Write-Host "    $name.c"
     & $gcc @cflags -c "src\$name.c" -o "build\$name.o"
     if ($LASTEXITCODE -ne 0) { throw "compile failed: $name.c" }
@@ -70,7 +70,7 @@ if ($LASTEXITCODE -ne 0) { throw "resource compile failed" }
 
 Write-Host "==> linking" -ForegroundColor Cyan
 & $gcc -std=c11 -O2 -static -municode -mwindows `
-    build\huffman.o build\ui.o build\app.o build\app_ui.o build\main.o `
+    build\huffman.o build\file_io.o build\ui.o build\app.o build\app_ui.o build\main.o `
     build\app.res -o dist\huffman_studio.exe `
     -lgdiplus -lcomdlg32 -lshell32 -lshlwapi -ldwmapi -lole32 -luuid -lcomctl32
 if ($LASTEXITCODE -ne 0) { throw "link failed" }
@@ -85,6 +85,13 @@ if ($Test) {
     if ($LASTEXITCODE -ne 0) { throw "test compile failed" }
     & build\test_huffman.exe
     if ($LASTEXITCODE -ne 0) { throw "tests failed" }
+
+    Write-Host "==> running atomic file tests" -ForegroundColor Cyan
+    & $gcc -std=c11 -O2 -Wall -Wextra -DFILE_IO_TEST -I src `
+        tests\test_file_io.c src\file_io.c -o build\test_file_io.exe
+    if ($LASTEXITCODE -ne 0) { throw "file_io test compile failed" }
+    & build\test_file_io.exe
+    if ($LASTEXITCODE -ne 0) { throw "file_io tests failed" }
 }
 
 if ($Run) {

@@ -6,6 +6,7 @@
  * .huf file or restore a .huf archive.
  */
 #include "app_internal.h"
+#include "file_io.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -319,36 +320,17 @@ static int read_whole_file(const wchar_t *path, uint8_t **out, size_t *out_size,
     return 0;
 }
 
+/*
+ * 任务 P0-1：保存统一走原子写。
+ *
+ * 旧实现用 CREATE_ALWAYS 直接截断目标，写失败时还会 DeleteFileW(path)，
+ * 覆盖已有 .huf 时一次失败就会把旧档也删掉。现在把实现移到 file_io.c：
+ * 同目录临时文件 + MoveFileExW 替换，失败只删临时文件。
+ */
 static int write_whole_file(const wchar_t *path, const uint8_t *data, size_t size,
                             wchar_t *err, size_t err_count)
 {
-    HANDLE file;
-    size_t done = 0;
-    if (err_count)
-        err[0] = 0;
-    file = CreateFileW(path, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS,
-                       FILE_ATTRIBUTE_NORMAL, NULL);
-    if (file == INVALID_HANDLE_VALUE) {
-        swprintf(err, err_count, L"无法创建输出文件（错误码 %lu）。",
-                 (unsigned long)GetLastError());
-        return -1;
-    }
-    while (done < size) {
-        DWORD want = (DWORD)((size - done) > (1u << 20) ? (1u << 20)
-                                                         : (size - done));
-        DWORD written = 0;
-        if (!WriteFile(file, data + done, want, &written, NULL) ||
-            written == 0) {
-            swprintf(err, err_count, L"写入文件失败（错误码 %lu）。",
-                     (unsigned long)GetLastError());
-            CloseHandle(file);
-            DeleteFileW(path);
-            return -1;
-        }
-        done += written;
-    }
-    CloseHandle(file);
-    return 0;
+    return file_write_atomic(path, data, size, err, err_count);
 }
 
 /* ------------------------------------------------------------------------- */
