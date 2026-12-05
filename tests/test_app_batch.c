@@ -50,6 +50,31 @@ static int pump_until_idle(App *app, int timeout_ms)
     return (app->job_busy || app->batch != NULL) ? -1 : 0;
 }
 
+static int files_equal(const wchar_t *a, const wchar_t *b)
+{
+    FILE *fa = _wfopen(a, L"rb");
+    FILE *fb = _wfopen(b, L"rb");
+    int equal = 1;
+    if (fa == NULL || fb == NULL) {
+        if (fa != NULL) fclose(fa);
+        if (fb != NULL) fclose(fb);
+        return 0;
+    }
+    for (;;) {
+        int ca = fgetc(fa);
+        int cb = fgetc(fb);
+        if (ca != cb) {
+            equal = 0;
+            break;
+        }
+        if (ca == EOF)
+            break;
+    }
+    fclose(fa);
+    fclose(fb);
+    return equal;
+}
+
 static int make_input(const wchar_t *path, const char *text)
 {
     FILE *f = _wfopen(path, L"wb");
@@ -100,6 +125,9 @@ int main(void)
     DeleteFileW(L"build\\batch_input\\a.txt.huf");
     DeleteFileW(L"build\\batch_input\\b.txt.huf");
     DeleteFileW(L"build\\batch_input\\c.txt.huf");
+    DeleteFileW(L"build\\batch_input\\a.txt (2)");
+    DeleteFileW(L"build\\batch_input\\b.txt (2)");
+    DeleteFileW(L"build\\batch_input\\c.txt (2)");
     make_input(L"build\\batch_input\\a.txt",
                "alpha alpha alpha huffman huffman\n");
     make_input(L"build\\batch_input\\b.txt",
@@ -149,8 +177,37 @@ int main(void)
             printf("  out[%d] size=%ld\n", i, size);
             if (size < 20)
                 ok = 0;
-            DeleteFileW(outs[i]);
         }
+
+        /* 4) 再把 3 个 .huf 批量解压；原文件已存在，输出名应为 name (2)。 */
+        g_max_progress = 0;
+        app_drop_files(g_app, outs, 3, 2);
+        if (pump_until_idle(g_app, 15000) != 0) {
+            printf("batch decompress timed out\n");
+            ok = 0;
+        }
+        {
+            const wchar_t *restored[3] = {
+                L"build\\batch_input\\a.txt (2)",
+                L"build\\batch_input\\b.txt (2)",
+                L"build\\batch_input\\c.txt (2)"
+            };
+            const wchar_t *sources[3] = {
+                L"build\\batch_input\\a.txt",
+                L"build\\batch_input\\b.txt",
+                L"build\\batch_input\\c.txt"
+            };
+            for (i = 0; i < 3; ++i) {
+                int equal = files_equal(sources[i], restored[i]);
+                printf("  restore[%d] equal=%d\n", i, equal);
+                if (!equal)
+                    ok = 0;
+                DeleteFileW(restored[i]);
+            }
+        }
+
+        for (i = 0; i < 3; ++i)
+            DeleteFileW(outs[i]);
     }
 
     app_destroy(g_app);
