@@ -119,7 +119,8 @@ static int run_one(const char *path)
         printf("  parse failed: %s\n", err);
         goto done;
     }
-    if (huf_decompress(archive, archive_size, &decoded, &decoded_size,
+    if (huf_decompress(archive, archive_size, SIZE_MAX,
+                       &decoded, &decoded_size,
                        NULL, err, sizeof(err)) != 0) {
         printf("  decode failed: %s\n", err);
         goto done;

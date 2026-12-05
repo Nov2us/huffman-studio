@@ -95,7 +95,8 @@ static int roundtrip(const uint8_t *data, size_t size, const char *label,
     CHECK(packed_size >= HUF_HEADER_FIXED, "%s: archive too small", label);
     CHECK(memcmp(packed, "HUF1", 4) == 0, "%s: magic mismatch", label);
 
-    rc = huf_decompress(packed, packed_size, &restored, &restored_size,
+    rc = huf_decompress(packed, packed_size, SIZE_MAX,
+                        &restored, &restored_size,
                         NULL, err, sizeof(err));
     CHECK(rc == 0, "%s: decompress failed: %s", label, err);
     if (rc == 0) {
@@ -311,7 +312,8 @@ static void test_known_text_and_compression(void)
           "large build: %s", err);
     CHECK(huf_compress(big, big_size, NULL, NULL, err, sizeof(err)) == -1,
           "compress must reject NULL output");
-    CHECK(huf_decompress(NULL, 0, NULL, NULL, NULL, err, sizeof(err)) == -1,
+    CHECK(huf_decompress(NULL, 0, SIZE_MAX, NULL, NULL, NULL,
+                         err, sizeof(err)) == -1,
           "decompress must reject NULL output");
 
     CHECK(roundtrip(big, big_size, "repeated text", &archive) == 0,
@@ -374,7 +376,8 @@ static void test_archive_validation(void)
             memcpy(bad, packed, packed_size);
             bad[i] ^= (uint8_t)(1u << bit);
             err[0] = '\0';
-            if (huf_decompress(bad, packed_size, &out, &out_size, NULL,
+            if (huf_decompress(bad, packed_size, SIZE_MAX,
+                               &out, &out_size, NULL,
                                err, sizeof(err)) == 0) {
                 ++failures;
                 printf("  [FAIL] corruption at byte %llu bit %d was accepted\n",
@@ -391,7 +394,8 @@ static void test_archive_validation(void)
         uint8_t *out = NULL;
         size_t out_size = 0;
         err[0] = '\0';
-        if (huf_decompress(packed, i, &out, &out_size, NULL, err, sizeof(err)) == 0) {
+        if (huf_decompress(packed, i, SIZE_MAX, &out, &out_size,
+                           NULL, err, sizeof(err)) == 0) {
             ++failures;
             printf("  [FAIL] truncation at %llu bytes was accepted\n",
                    (unsigned long long)i);
@@ -408,11 +412,73 @@ static void test_archive_validation(void)
         if (bad != NULL) {
             memcpy(bad, packed, packed_size);
             bad[packed_size] = 0;
-            CHECK(huf_decompress(bad, packed_size + 1, &out, &out_size, NULL,
+            CHECK(huf_decompress(bad, packed_size + 1, SIZE_MAX,
+                                 &out, &out_size, NULL,
                                  err, sizeof(err)) == -1,
                   "trailing byte was accepted");
             free(out);
             free(bad);
+        }
+    }
+
+    /*
+     * P1-6：调用方上限必须在小内存分配之前生效。
+     * 先试“真实大小 - 1”，再试一个头部伪造得很大的小归档。
+     */
+    {
+        HufArchive meta;
+        uint8_t *out = NULL;
+        size_t out_size = 0;
+        uint64_t original;
+
+        CHECK(huf_archive_parse(packed, packed_size, &meta,
+                                err, sizeof(err)) == 0,
+              "parse sample: %s", err);
+        original = meta.original_size;
+
+        err[0] = '\0';
+        out = NULL;
+        out_size = 123;
+        CHECK(original > 0 &&
+                  huf_decompress(packed, packed_size, (size_t)(original - 1),
+                                 &out, &out_size, NULL,
+                                 err, sizeof(err)) == -1,
+              "max_output one byte too small was accepted");
+        CHECK(out == NULL && out_size == 0,
+              "rejected decompress must not return a buffer");
+
+        err[0] = '\0';
+        out = NULL;
+        out_size = 0;
+        CHECK(huf_decompress(packed, packed_size, (size_t)original,
+                             &out, &out_size, NULL,
+                             err, sizeof(err)) == 0,
+              "exact max_output was rejected: %s", err);
+        CHECK(out_size == (size_t)original, "exact max_output returned %llu",
+              (unsigned long long)out_size);
+        free(out);
+
+        {
+            uint8_t *forged = (uint8_t *)malloc(packed_size);
+            CHECK(forged != NULL, "forged allocation");
+            if (forged != NULL) {
+                uint64_t huge = (uint64_t)1 << 40; /* 1 TiB */
+                int k;
+                memcpy(forged, packed, packed_size);
+                for (k = 0; k < 8; ++k)
+                    forged[4 + k] = (uint8_t)(huge >> (8 * k));
+
+                out = NULL;
+                out_size = 0;
+                err[0] = '\0';
+                CHECK(huf_decompress(forged, packed_size, 1024 * 1024,
+                                     &out, &out_size, NULL,
+                                     err, sizeof(err)) == -1,
+                      "forged 1 TiB header was accepted");
+                CHECK(out == NULL && out_size == 0,
+                      "forged archive returned a buffer");
+                free(forged);
+            }
         }
     }
 
@@ -524,7 +590,8 @@ static void test_large_performance(void)
     CHECK(seconds < 10.0, "compression too slow: %.2f s", seconds);
 
     t0 = clock();
-    CHECK(huf_decompress(packed, packed_size, &restored, &restored_size, NULL,
+    CHECK(huf_decompress(packed, packed_size, SIZE_MAX,
+                         &restored, &restored_size, NULL,
                          err, sizeof(err)) == 0,
           "large decompress: %s", err);
     t1 = clock();

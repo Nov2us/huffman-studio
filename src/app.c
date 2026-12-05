@@ -561,7 +561,9 @@ static int loaded_build_archive(Loaded *doc, uint8_t *raw, size_t raw_size,
                  (unsigned long long)check.original_size);
         return -1;
     }
-    if (huf_decompress(raw, raw_size, &doc->original, &doc->original_size,
+    /* P1-6：把应用层的 256 MB 上限交给核心层，分配内存前校验。 */
+    if (huf_decompress(raw, raw_size, (size_t)APP_MAX_BYTES,
+                       &doc->original, &doc->original_size,
                        &doc->meta, err, err_count) != 0)
         return -1;
     if (huf_build(doc->original, doc->original_size, &doc->tree,
