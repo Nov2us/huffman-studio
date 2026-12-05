@@ -529,12 +529,19 @@ static int loaded_build_plain(Loaded *doc, uint8_t *raw, size_t raw_size,
                   err, err_count) != 0)
         return -1;
     doc->tree_valid = 1;
-    if (huf_encode(&doc->tree, doc->original, doc->original_size,
-                   &doc->archive, &doc->archive_size, err, err_count) != 0)
-        return -1;
+
+    /*
+     * 任务 P1-3：打开普通文件时只建树，不生成位流。
+     *
+     * 旧代码为了显示“压缩后大小”调用 huf_encode，256 MB 输入会同时保留
+     * 原始数据 + 压缩结果。huf_build 已经算出精确的 archive_bytes，直接
+     * 用它显示即可；真正点“压缩为 .huf”时再编码。
+     */
+    doc->archive = NULL;
+    doc->archive_size = (size_t)doc->tree.archive_bytes;
 
     doc->meta.original_size = doc->original_size;
-    doc->meta.archive_bytes = doc->archive_size;
+    doc->meta.archive_bytes = doc->tree.archive_bytes;
     doc->meta.header_bytes = doc->tree.header_bytes;
     doc->meta.payload_bytes = doc->tree.bitstream_bytes;
     doc->meta.symbol_count = (uint16_t)doc->tree.used_count;
@@ -930,6 +937,36 @@ static int save_dialog(App *app, const wchar_t *default_name,
     return 1;
 }
 
+/*
+ * 任务 P1-3：按需编码。
+ *
+ * 打开普通文件时 archive 为 NULL，只保留 tree/原始数据；第一次保存时
+ * 才在这里生成位流，并把实际大小写回 meta。
+ */
+static int app_ensure_archive(App *app, wchar_t *err, size_t err_count)
+{
+    char narrow_err[512] = {0};
+    if (app->archive != NULL)
+        return 0;
+    if (!app->tree_valid) {
+        wcsncpy(err, L"当前没有可编码的文档。", err_count - 1);
+        err[err_count - 1] = 0;
+        return -1;
+    }
+    if (huf_encode(&app->tree, app->original, app->original_size,
+                   &app->archive, &app->archive_size,
+                   narrow_err, sizeof(narrow_err)) != 0) {
+        app_utf8_to_wide(narrow_err, err, err_count);
+        if (err[0] == 0)
+            wcsncpy(err, L"编码失败。", err_count - 1);
+        err[err_count - 1] = 0;
+        return -1;
+    }
+    app->meta.archive_bytes = app->archive_size;
+    app->meta.payload_bytes = app->tree.bitstream_bytes;
+    return 0;
+}
+
 void app_compress(App *app)
 {
     wchar_t def[640], out[32768], err[512], packed[64], msg[640];
@@ -948,6 +985,10 @@ void app_compress(App *app)
     default_output_name(app->name, 0, def, 640);
     if (!save_dialog(app, def, L"保存压缩文件", filter, L"huf", out, 32768))
         return;
+    if (app_ensure_archive(app, err, 512) != 0) {
+        app_toast(app, err, 1);
+        return;
+    }
     if (write_whole_file(out, app->archive, app->archive_size,
                          err, sizeof(err)) != 0) {
         app_toast(app, err, 1);
