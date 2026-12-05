@@ -61,7 +61,7 @@ static HANDLE create_temp_beside(const wchar_t *path, wchar_t **out_tmp,
                  (long)InterlockedIncrement(&g_temp_counter));
 
         file = CreateFileW(tmp, GENERIC_WRITE, 0, NULL, CREATE_NEW,
-                           FILE_ATTRIBUTE_TEMPORARY, NULL);
+                           FILE_ATTRIBUTE_NORMAL, NULL);
         if (file != INVALID_HANDLE_VALUE) {
             *out_tmp = tmp;
             return file;
