@@ -9,6 +9,7 @@
 #include "file_io.h"
 
 #include <math.h>
+#include <process.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -323,19 +324,6 @@ static int read_whole_file(const wchar_t *path, uint8_t **out, size_t *out_size,
     *out = data;
     *out_size = (size_t)size.QuadPart;
     return 0;
-}
-
-/*
- * 任务 P0-1：保存统一走原子写。
- *
- * 旧实现用 CREATE_ALWAYS 直接截断目标，写失败时还会 DeleteFileW(path)，
- * 覆盖已有 .huf 时一次失败就会把旧档也删掉。现在把实现移到 file_io.c：
- * 同目录临时文件 + MoveFileExW 替换，失败只删临时文件。
- */
-static int write_whole_file(const wchar_t *path, const uint8_t *data, size_t size,
-                            wchar_t *err, size_t err_count)
-{
-    return file_write_atomic(path, data, size, err, err_count);
 }
 
 /* ------------------------------------------------------------------------- */
@@ -692,7 +680,7 @@ static void app_commit_document(App *app, Loaded *doc, const wchar_t *path,
     app_kick(app);
 }
 
-static int app_load_path(App *app, const wchar_t *path)
+static int app_load_path_sync(App *app, const wchar_t *path)
 {
     uint8_t *raw = NULL;
     size_t raw_size = 0;
@@ -747,11 +735,408 @@ static int app_load_path(App *app, const wchar_t *path)
     return 1;
 }
 
-void app_open_path(App *app, const wchar_t *path)
+/* ------------------------------------------------------------------------- */
+/* P0-2: background jobs                                                     */
+/* ------------------------------------------------------------------------- */
+
+typedef enum {
+    APP_JOB_OPEN = 1,
+    APP_JOB_COMPRESS,
+    APP_JOB_DECOMPRESS
+} AppJobKind;
+
+typedef struct {
+    App           *app;
+    int            kind;
+    wchar_t        path[32768];
+    wchar_t        out[32768];
+    int            pending_action; /* 0 none, 1 compress, 2 decompress */
+    Loaded         doc;            /* APP_JOB_OPEN result                  */
+    uint8_t       *archive;        /* APP_JOB_COMPRESS result              */
+    size_t         archive_size;
+    int            ok;
+    wchar_t        err[512];
+} AppJob;
+
+static void job_release(AppJob *job)
+{
+    if (job == NULL)
+        return;
+    loaded_release(&job->doc);
+    free(job->archive);
+    job->archive = NULL;
+}
+
+static void job_report(AppJob *job, int percent)
+{
+    App *app = job->app;
+    if (percent < 0)
+        percent = 0;
+    if (percent > 100)
+        percent = 100;
+    InterlockedExchange(&app->job_progress, percent);
+    if (app->hwnd != NULL)
+        PostMessageW(app->hwnd, WM_APP_JOB_PROGRESS, (WPARAM)percent, 0);
+}
+
+static int job_is_cancelled(AppJob *job)
+{
+    return WaitForSingleObject(job->app->job_cancel, 0) == WAIT_OBJECT_0;
+}
+
+static void job_set_error(AppJob *job, const wchar_t *message)
+{
+    wcsncpy(job->err, message != NULL ? message : L"操作失败。", 511);
+    job->err[511] = 0;
+}
+
+static void job_set_error_narrow(AppJob *job, const char *message,
+                                 const wchar_t *fallback)
+{
+    job->err[0] = 0;
+    if (message != NULL && message[0] != 0)
+        app_utf8_to_wide(message, job->err, 512);
+    if (job->err[0] == 0)
+        job_set_error(job, fallback);
+    else
+        job->err[511] = 0;
+}
+
+static unsigned __stdcall app_job_thread(void *param)
+{
+    AppJob *job = (AppJob *)param;
+    App *app = job->app;
+    wchar_t werr[512] = {0};
+    char nerr[512] = {0};
+
+    if (job->kind == APP_JOB_OPEN) {
+        uint8_t *raw = NULL;
+        size_t raw_size = 0;
+        Loaded doc;
+        int treat_archive;
+        wchar_t ext[32];
+
+        job_report(job, 5);
+        if (read_whole_file(job->path, &raw, &raw_size, werr, 512) != 0) {
+            job_set_error(job, werr);
+            goto finished;
+        }
+        if (job_is_cancelled(job)) {
+            free(raw);
+            job_set_error(job, L"已取消。");
+            goto finished;
+        }
+
+        job_report(job, 30);
+        path_extension(job->path, ext, 32);
+        treat_archive =
+            (raw_size >= 4 && memcmp(raw, HUF_ARCHIVE_MAGIC, 4) == 0) ||
+            _wcsicmp(ext, L"HUF") == 0;
+
+        memset(&doc, 0, sizeof(doc));
+        if (treat_archive) {
+            if (loaded_build_archive(&doc, raw, raw_size, nerr,
+                                     sizeof(nerr)) != 0) {
+                loaded_release(&doc);
+                job_set_error_narrow(job, nerr,
+                                     L"不是有效的 Huffman 归档。");
+                goto finished;
+            }
+        } else {
+            if (loaded_build_plain(&doc, raw, raw_size, nerr,
+                                   sizeof(nerr)) != 0) {
+                loaded_release(&doc);
+                job_set_error_narrow(job, nerr,
+                                     L"无法对这个文件进行编码。");
+                goto finished;
+            }
+        }
+
+        if (job_is_cancelled(job)) {
+            loaded_release(&doc);
+            job_set_error(job, L"已取消。");
+            goto finished;
+        }
+
+        job->doc = doc;
+        job->ok = 1;
+        job_report(job, 100);
+        goto finished;
+    }
+
+    if (job->kind == APP_JOB_COMPRESS) {
+        uint8_t *data = app->archive;
+        size_t data_size = app->archive_size;
+
+        job_report(job, 10);
+        if (data == NULL) {
+            if (huf_encode(&app->tree, app->original, app->original_size,
+                           &job->archive, &job->archive_size,
+                           nerr, sizeof(nerr)) != 0) {
+                job_set_error_narrow(job, nerr, L"编码失败。");
+                goto finished;
+            }
+            data = job->archive;
+            data_size = job->archive_size;
+        }
+
+        job_report(job, 70);
+        if (job_is_cancelled(job)) {
+            job_set_error(job, L"已取消。");
+            goto finished;
+        }
+        if (file_write_atomic(job->out, data, data_size, werr, 512) != 0) {
+            job_set_error(job, werr);
+            goto finished;
+        }
+
+        job->archive_size = data_size;
+        job->ok = 1;
+        job_report(job, 100);
+        goto finished;
+    }
+
+    if (job->kind == APP_JOB_DECOMPRESS) {
+        job_report(job, 10);
+        if (job_is_cancelled(job)) {
+            job_set_error(job, L"已取消。");
+            goto finished;
+        }
+        if (file_write_atomic(job->out, app->original, app->original_size,
+                              werr, 512) != 0) {
+            job_set_error(job, werr);
+            goto finished;
+        }
+        job->ok = 1;
+        job_report(job, 100);
+        goto finished;
+    }
+
+    job_set_error(job, L"未知的后台任务。");
+
+finished:
+    if (!job->ok && job->err[0] == 0)
+        job_set_error(job, L"操作失败。");
+    if (app->hwnd != NULL)
+        PostMessageW(app->hwnd, WM_APP_JOB_DONE, 0, 0);
+    return 0;
+}
+
+static const wchar_t *job_file_name(const wchar_t *path)
+{
+    const wchar_t *name = path;
+    const wchar_t *p;
+    if (path == NULL)
+        return L"";
+    for (p = path; *p != 0; ++p) {
+        if (*p == L'\\' || *p == L'/')
+            name = p + 1;
+    }
+    return name;
+}
+
+static int app_start_job(App *app, int kind, const wchar_t *path,
+                         const wchar_t *out, int pending_action)
+{
+    AppJob *job;
+    uintptr_t thread;
+    const wchar_t *detail;
+
+    if (app == NULL || app->job_busy || app->hwnd == NULL)
+        return 0;
+
+    job = (AppJob *)calloc(1, sizeof(*job));
+    if (job == NULL) {
+        app_toast(app, L"内存不足，无法启动后台任务。", 1);
+        return -1;
+    }
+    job->app = app;
+    job->kind = kind;
+    job->pending_action = pending_action;
+    if (path != NULL) {
+        wcsncpy(job->path, path, 32767);
+        job->path[32767] = 0;
+    }
+    if (out != NULL) {
+        wcsncpy(job->out, out, 32767);
+        job->out[32767] = 0;
+    }
+
+    app->job_cancel = CreateEventW(NULL, TRUE, FALSE, NULL);
+    if (app->job_cancel == NULL) {
+        free(job);
+        app_toast(app, L"无法创建取消事件。", 1);
+        return -1;
+    }
+
+    app->job = job;
+    app->job_busy = 1;
+    app->job_kind = kind;
+    app->job_pending_action = pending_action;
+    InterlockedExchange(&app->job_progress, 0);
+    InterlockedExchange(&app->job_cancelled, 0);
+    app->hover = HIT_NONE;
+    app->pressed = HIT_NONE;
+
+    if (kind == APP_JOB_OPEN) {
+        wcsncpy(app->job_title, L"正在读取并建立编码树…", 63);
+        detail = job_file_name(path);
+    } else if (kind == APP_JOB_COMPRESS) {
+        wcsncpy(app->job_title, L"正在编码并写入归档…", 63);
+        detail = job_file_name(out);
+    } else {
+        wcsncpy(app->job_title, L"正在还原并写入文件…", 63);
+        detail = job_file_name(out);
+    }
+    app->job_title[63] = 0;
+    swprintf(app->job_detail, 160, L"%ls", detail != NULL ? detail : L"");
+    app->job_detail[159] = 0;
+
+    thread = _beginthreadex(NULL, 0, app_job_thread, job, 0, NULL);
+    if (thread == 0) {
+        CloseHandle(app->job_cancel);
+        app->job_cancel = NULL;
+        app->job = NULL;
+        app->job_busy = 0;
+        free(job);
+        app_toast(app, L"无法启动后台线程。", 1);
+        return -1;
+    }
+    app->job_thread = (HANDLE)thread;
+    app_kick(app);
+    return 1;
+}
+
+void app_job_progress(App *app)
+{
+    if (app != NULL && app->job_busy)
+        app_invalidate(app);
+}
+
+void app_cancel_job(App *app)
+{
+    if (app == NULL || !app->job_busy || app->job_cancel == NULL)
+        return;
+    InterlockedExchange(&app->job_cancelled, 1);
+    SetEvent(app->job_cancel);
+    wcsncpy(app->job_detail, L"正在取消，请稍候…", 159);
+    app->job_detail[159] = 0;
+    app_kick(app);
+}
+
+void app_job_done(App *app)
+{
+    AppJob *job;
+    int kind;
+    int pending;
+    int ok;
+    int cancelled;
+
+    if (app == NULL || app->job == NULL)
+        return;
+    job = (AppJob *)app->job;
+    app->job = NULL;
+
+    /* worker 在 PostMessage 之后马上返回；这里 join 保证不再访问 App。 */
+    if (app->job_thread != NULL) {
+        WaitForSingleObject(app->job_thread, INFINITE);
+        CloseHandle(app->job_thread);
+        app->job_thread = NULL;
+    }
+    if (app->job_cancel != NULL) {
+        CloseHandle(app->job_cancel);
+        app->job_cancel = NULL;
+    }
+
+    app->job_busy = 0;
+    kind = job->kind;
+    pending = job->pending_action;
+    ok = job->ok;
+    cancelled = (int)InterlockedCompareExchange(&app->job_cancelled, 0, 0);
+
+    if (ok) {
+        if (kind == APP_JOB_OPEN) {
+            app_commit_document(app, &job->doc, job->path, NULL, 0);
+            if (app->is_archive) {
+                wchar_t msg[640], original_text[64];
+                app_format_bytes((uint64_t)app->original_size,
+                                 original_text, 64);
+                swprintf(msg, 640,
+                         L"已校验 HUF 归档 · CRC32 通过 · 原始大小 %ls",
+                         original_text);
+                app_toast(app, msg, 0);
+            } else {
+                wchar_t msg[640], packed[64];
+                app_format_bytes((uint64_t)app->archive_size, packed, 64);
+                swprintf(msg, 640, L"编码完成 · %ls · 压缩后 %ls",
+                         app->type_text, packed);
+                app_toast(app, msg, 0);
+            }
+        } else if (kind == APP_JOB_COMPRESS) {
+            wchar_t packed[64], msg[640];
+            if (job->archive != NULL) {
+                free(app->archive);
+                app->archive = job->archive;
+                app->archive_size = job->archive_size;
+                job->archive = NULL;
+                app->meta.archive_bytes = app->archive_size;
+                app->meta.payload_bytes = app->tree.bitstream_bytes;
+            }
+            app_format_bytes((uint64_t)app->archive_size, packed, 64);
+            swprintf(msg, 640, L"压缩完成 · 已写入 %ls", packed);
+            app_toast(app, msg, 0);
+        } else {
+            wcsncpy(app->modal_out_path, job->out, 32767);
+            app->modal_out_path[32767] = 0;
+            app->modal_out_size = (uint64_t)app->original_size;
+            app->modal = 3;
+            app->modal_t = app->headless ? 1.0f : 0.0f;
+        }
+    } else {
+        if (cancelled) {
+            app_toast(app, L"已取消，原文件未改动。", 0);
+        } else {
+            app_toast(app, job->err[0] ? job->err : L"操作失败。", 1);
+        }
+    }
+
+    job_release(job);
+    free(job);
+    InterlockedExchange(&app->job_progress, 0);
+    InterlockedExchange(&app->job_cancelled, 0);
+    app->job_pending_action = 0;
+    app->hover = HIT_NONE;
+    app->pressed = HIT_NONE;
+    app_kick(app);
+
+    /* 拖入文件时，打开成功后继续执行压缩/解压。 */
+    if (ok && kind == APP_JOB_OPEN && pending != 0) {
+        if (pending == 1)
+            app_compress(app);
+        else
+            app_decompress(app);
+    }
+}
+
+static void app_open_path_ex(App *app, const wchar_t *path, int pending_action)
 {
     if (app == NULL || path == NULL || path[0] == 0)
         return;
-    app_load_path(app, path);
+    if (app->job_busy) {
+        app_toast(app, L"正在处理上一个任务，请稍候。", 0);
+        return;
+    }
+    if (app->headless) {
+        /* 无窗口渲染/测试保持同步，行为可预测。 */
+        app_load_path_sync(app, path);
+        return;
+    }
+    app_start_job(app, APP_JOB_OPEN, path, NULL, pending_action);
+}
+
+void app_open_path(App *app, const wchar_t *path)
+{
+    app_open_path_ex(app, path, 0);
 }
 
 static void open_file_dialog(App *app, int mode)
@@ -768,6 +1153,10 @@ static void open_file_dialog(App *app, int mode)
         L"所有文件\0*.*\0\0";
     int archive_only = (mode == 1);
 
+    if (app->job_busy) {
+        app_toast(app, L"正在处理上一个任务，请稍候。", 0);
+        return;
+    }
     if (app->hwnd == NULL)
         return;
     file[0] = 0;
@@ -796,7 +1185,7 @@ static void open_file_dialog(App *app, int mode)
             app_toast(app, L"这是 HUF 归档，请从“解压归档”区域打开。", 1);
             return;
         }
-        app_load_path(app, file);
+        app_open_path(app, file);
     }
 }
 
@@ -827,6 +1216,10 @@ void app_load_demo(App *app)
     Loaded doc;
     char err[512] = {0};
     int i;
+    if (app->job_busy) {
+        app_toast(app, L"正在处理上一个任务，请稍候。", 0);
+        return;
+    }
     if (data == NULL)
         return;
     for (i = 0; i < 150 && used + 400 < capacity; ++i) {
@@ -875,12 +1268,8 @@ void app_drop_file_at(App *app, const wchar_t *path, float x, float y)
         /* A drop outside the two cards still behaves predictably. */
         zone = archive ? 2 : 1;
     }
-    if (!app_load_path(app, path))
-        return;
-    if (zone == 1)
-        app_compress(app);
-    else
-        app_decompress(app);
+    /* P0-2：先异步打开；打开完成后再由 app_job_done 继续压缩/解压。 */
+    app_open_path_ex(app, path, zone);
 }
 
 void app_drop_file(App *app, const wchar_t *path)
@@ -942,41 +1331,46 @@ static int save_dialog(App *app, const wchar_t *default_name,
     return 1;
 }
 
-/*
- * 任务 P1-3：按需编码。
- *
- * 打开普通文件时 archive 为 NULL，只保留 tree/原始数据；第一次保存时
- * 才在这里生成位流，并把实际大小写回 meta。
- */
-static int app_ensure_archive(App *app, wchar_t *err, size_t err_count)
+void app_compress_to_path(App *app, const wchar_t *out_path)
 {
-    char narrow_err[512] = {0};
-    if (app->archive != NULL)
-        return 0;
-    if (!app->tree_valid) {
-        wcsncpy(err, L"当前没有可编码的文档。", err_count - 1);
-        err[err_count - 1] = 0;
-        return -1;
+    if (app == NULL || out_path == NULL || out_path[0] == 0)
+        return;
+    if (app->job_busy) {
+        app_toast(app, L"正在处理上一个任务，请稍候。", 0);
+        return;
     }
-    if (huf_encode(&app->tree, app->original, app->original_size,
-                   &app->archive, &app->archive_size,
-                   narrow_err, sizeof(narrow_err)) != 0) {
-        app_utf8_to_wide(narrow_err, err, err_count);
-        if (err[0] == 0)
-            wcsncpy(err, L"编码失败。", err_count - 1);
-        err[err_count - 1] = 0;
-        return -1;
+    if (!app->tree_valid || app->is_archive)
+        return;
+    /*
+     * P0-2：编码 + 原子写都放到 worker；UI 只显示进度和取消按钮。
+     * 如果 app->archive 已经存在（之前保存过），worker 直接复用它。
+     */
+    app_start_job(app, APP_JOB_COMPRESS, app->path, out_path, 0);
+}
+
+void app_decompress_to_path(App *app, const wchar_t *out_path)
+{
+    if (app == NULL || out_path == NULL || out_path[0] == 0)
+        return;
+    if (app->job_busy) {
+        app_toast(app, L"正在处理上一个任务，请稍候。", 0);
+        return;
     }
-    app->meta.archive_bytes = app->archive_size;
-    app->meta.payload_bytes = app->tree.bitstream_bytes;
-    return 0;
+    if (!app->tree_valid || !app->is_archive)
+        return;
+    /* P0-2：写盘放到 worker，成功后由 app_job_done 弹出完成层。 */
+    app_start_job(app, APP_JOB_DECOMPRESS, app->path, out_path, 0);
 }
 
 void app_compress(App *app)
 {
-    wchar_t def[640], out[32768], err[512], packed[64], msg[640];
+    wchar_t def[640], out[32768];
     static const wchar_t filter[] =
         L"Huffman 压缩文件 (*.huf)\0*.huf\0所有文件\0*.*\0\0";
+    if (app->job_busy) {
+        app_toast(app, L"正在处理上一个任务，请稍候。", 0);
+        return;
+    }
     if (!app->tree_valid) {
         app_open_dialog(app);
         return;
@@ -990,25 +1384,18 @@ void app_compress(App *app)
     default_output_name(app->name, 0, def, 640);
     if (!save_dialog(app, def, L"保存压缩文件", filter, L"huf", out, 32768))
         return;
-    if (app_ensure_archive(app, err, 512) != 0) {
-        app_toast(app, err, 1);
-        return;
-    }
-    if (write_whole_file(out, app->archive, app->archive_size,
-                         err, sizeof(err)) != 0) {
-        app_toast(app, err, 1);
-        return;
-    }
-    app_format_bytes((uint64_t)app->archive_size, packed, 64);
-    swprintf(msg, 640, L"压缩完成 · 已写入 %ls", packed);
-    app_toast(app, msg, 0);
+    app_compress_to_path(app, out);
 }
 
 void app_decompress(App *app)
 {
-    wchar_t def[640], out[32768], err[512], msg[640];
+    wchar_t def[640], out[32768];
     static const wchar_t filter[] =
         L"还原文件 (*.*)\0*.*\0所有文件\0*.*\0\0";
+    if (app->job_busy) {
+        app_toast(app, L"正在处理上一个任务，请稍候。", 0);
+        return;
+    }
     if (!app->tree_valid) {
         open_file_dialog(app, 1);
         return;
@@ -1023,18 +1410,7 @@ void app_decompress(App *app)
     default_output_name(app->name, 1, def, 640);
     if (!save_dialog(app, def, L"还原文件", filter, L"bin", out, 32768))
         return;
-    if (write_whole_file(out, app->original, app->original_size,
-                         err, sizeof(err)) != 0) {
-        app_toast(app, err, 1);
-        return;
-    }
-    wcsncpy(app->modal_out_path, out, 32767);
-    app->modal_out_path[32767] = 0;
-    app->modal_out_size = (uint64_t)app->original_size;
-    app->modal = 3;
-    app->modal_t = app->headless ? 1.0f : 0.0f;
-    app_kick(app);
-    (void)msg;
+    app_decompress_to_path(app, out);
 }
 
 /* ------------------------------------------------------------------------- */
@@ -1198,6 +1574,15 @@ void app_mouse_move(App *app, float x, float y)
     app->mouse_x = x;
     app->mouse_y = y;
 
+    if (app->job_busy) {
+        new_hover = app_hit_at(app, x, y);
+        if (new_hover != app->hover) {
+            app->hover = new_hover;
+            app_invalidate(app);
+        }
+        return;
+    }
+
     if (app->tree_dragging) {
         app->tree_pan_x += dx;
         app->tree_pan_y += dy;
@@ -1290,6 +1675,13 @@ void app_mouse_down(App *app, float x, float y)
     app->mouse_x = x;
     app->mouse_y = y;
 
+    if (app->job_busy) {
+        hit = app_hit_at(app, x, y);
+        app->pressed = (hit == HIT_JOB_CANCEL) ? hit : HIT_NONE;
+        app_invalidate(app);
+        return;
+    }
+
     if (app->modal != 0) {
         hit = app_hit_at(app, x, y);
         if (hit != HIT_NONE) {
@@ -1337,6 +1729,15 @@ void app_mouse_up(App *app, float x, float y)
     app->mouse_x = x;
     app->mouse_y = y;
 
+    if (app->job_busy) {
+        hit = app_hit_at(app, x, y);
+        if (app->pressed == HIT_JOB_CANCEL && hit == HIT_JOB_CANCEL)
+            app_cancel_job(app);
+        app->pressed = HIT_NONE;
+        app_invalidate(app);
+        return;
+    }
+
     if (app->tree_dragging) {
         app->tree_dragging = 0;
         if (app->hwnd)
@@ -1360,7 +1761,7 @@ void app_mouse_up(App *app, float x, float y)
 
 void app_mouse_wheel(App *app, float x, float y, int delta)
 {
-    if (app->modal != 0)
+    if (app->job_busy || app->modal != 0)
         return;
     if (app->tab == 1 && ui_contains(app->r_tree_canvas, x, y)) {
         float factor = delta > 0 ? 1.12f : 1.0f / 1.12f;
@@ -1402,8 +1803,15 @@ static void dispatch_hit(App *app, int id)
         app_load_demo(app);
         break;
     case HIT_CLOSE_FILE:
-        app_clear_document(app);
-        app_kick(app);
+        if (app->job_busy)
+            app_cancel_job(app);
+        else {
+            app_clear_document(app);
+            app_kick(app);
+        }
+        break;
+    case HIT_JOB_CANCEL:
+        app_cancel_job(app);
         break;
     case HIT_TAB_OVERVIEW:
         app_set_tab(app, 0);
@@ -1479,6 +1887,11 @@ static void dispatch_hit(App *app, int id)
 void app_key_down(App *app, WPARAM key)
 {
     int ctrl = (GetKeyState(VK_CONTROL) & 0x8000) != 0;
+    if (app->job_busy) {
+        if (key == VK_ESCAPE)
+            app_cancel_job(app);
+        return;
+    }
     if (key == VK_ESCAPE) {
         if (app->about) {
             app->about = 0;
@@ -1564,6 +1977,29 @@ void app_destroy(App *app)
         return;
     if (app->hwnd != NULL && app->timer_on)
         KillTimer(app->hwnd, 1);
+
+    /*
+     * P0-2：退出前先取消并 join worker。worker 只 PostMessage、不等 UI，
+     * 所以这里不会死锁；join 后才可以安全释放 App。
+     */
+    if (app->job_cancel != NULL)
+        SetEvent(app->job_cancel);
+    if (app->job_thread != NULL) {
+        WaitForSingleObject(app->job_thread, INFINITE);
+        CloseHandle(app->job_thread);
+        app->job_thread = NULL;
+    }
+    if (app->job_cancel != NULL) {
+        CloseHandle(app->job_cancel);
+        app->job_cancel = NULL;
+    }
+    if (app->job != NULL) {
+        job_release((AppJob *)app->job);
+        free(app->job);
+        app->job = NULL;
+    }
+    app->job_busy = 0;
+
     app_clear_document(app);
     free(app->tree_pos);
     ui_theme_free(&app->ui);
@@ -1598,6 +2034,9 @@ void app_tick(App *app)
     app->last_tick = now;
     if (dt > 0.1f)
         dt = 0.1f;
+
+    if (app->job_busy)
+        active = 1; /* 让进度层持续重绘，即使其他动画都结束了 */
 
     if (app->tree_valid && app->donut_t < 1.0f) {
         app->donut_t += dt * 1.8f;

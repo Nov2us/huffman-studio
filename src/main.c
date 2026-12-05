@@ -330,6 +330,14 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         mmi->ptMinTrackSize.y = rc.bottom - rc.top;
         return 0;
     }
+    case WM_APP_JOB_PROGRESS:
+        if (g_app != NULL)
+            app_job_progress(g_app);
+        return 0;
+    case WM_APP_JOB_DONE:
+        if (g_app != NULL)
+            app_job_done(g_app);
+        return 0;
     case WM_TIMER:
         if (wp == 1 && g_app != NULL)
             app_tick(g_app);

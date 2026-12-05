@@ -103,6 +103,17 @@ if ($Test) {
     if ($LASTEXITCODE -ne 0) { throw "app lazy test link failed" }
     & build\test_app_lazy.exe
     if ($LASTEXITCODE -ne 0) { throw "app lazy test failed" }
+
+    Write-Host "==> running background-job test" -ForegroundColor Cyan
+    & $gcc @cflags -c tests\test_app_job.c -o build\test_app_job.o
+    if ($LASTEXITCODE -ne 0) { throw "app job test compile failed" }
+    & $gcc -std=c11 -O2 -static `
+        build\huffman.o build\file_io.o build\ui.o build\app.o build\app_ui.o `
+        build\test_app_job.o -o build\test_app_job.exe `
+        -lgdiplus -lcomdlg32 -lshell32 -lshlwapi -ldwmapi -lole32 -luuid -lcomctl32
+    if ($LASTEXITCODE -ne 0) { throw "app job test link failed" }
+    & build\test_app_job.exe
+    if ($LASTEXITCODE -ne 0) { throw "app job test failed" }
 }
 
 if ($Run) {
