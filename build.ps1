@@ -78,6 +78,11 @@ if ($LASTEXITCODE -ne 0) { throw "link failed" }
 $exe = Join-Path $root "dist\huffman_studio.exe"
 Write-Host ("==> built {0} ({1:N0} bytes)" -f $exe, (Get-Item $exe).Length) -ForegroundColor Green
 
+if ($Test -and -not (Test-Path (Join-Path $root 'tests\test_huffman.c'))) {
+    Write-Host "==> tests\ not present in this copy, skipping test targets" -ForegroundColor Yellow
+    $Test = $false
+}
+
 if ($Test) {
     Write-Host "==> running core tests" -ForegroundColor Cyan
     & $gcc -std=c11 -O2 -Wall -Wextra -I src tests\test_huffman.c src\huffman.c `

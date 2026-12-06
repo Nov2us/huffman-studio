@@ -4,11 +4,11 @@ S = 1024
 img = Image.new("RGBA", (S, S), (0, 0, 0, 0))
 d = ImageDraw.Draw(img)
 
-# Vertical indigo gradient clipped to a rounded square.
+# 陶土红竖向渐变：暖色主色，和界面里的强调色保持一致。
 grad = Image.new("RGBA", (S, S))
 gd = ImageDraw.Draw(grad)
-top = (99, 102, 241)
-bot = (67, 56, 202)
+top = (201, 112, 74)
+bot = (156, 66, 46)
 for y in range(S):
     t = y / (S - 1)
     c = tuple(int(top[i] * (1 - t) + bot[i] * t) for i in range(3)) + (255,)

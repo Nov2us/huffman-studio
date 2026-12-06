@@ -6,6 +6,14 @@
  *   huffman_studio.exe --render out.png [--demo] [--open file]
  *                       [--tab 0|1|2] [--modal N]
  *                      [--width 1240] [--height 800]
+ *
+ * 设计要点：
+ *   - 界面坐标全部按 96 DPI 逻辑像素计算，GDI+ 通过 ScaleWorldTransform
+ *     统一放大，鼠标消息再按相反方向换算回逻辑坐标。
+ *   - 窗口用双缓冲（内存 DC + 兼容位图）整帧绘制，WM_ERASEBKGND 直接返回 1
+ *     避免闪烁。
+ *   - --render 是无窗口模式：创建 App、画在位图上、存 PNG 后立刻 ExitProcess，
+ *     供文档截图和自动化检查使用。
  */
 #include <windows.h>
 #include <gdiplus/gdiplus.h>
@@ -51,6 +59,9 @@ static HGDIOBJ g_oldbmp;
 static int g_bmp_w;
 static int g_bmp_h;
 
+/*
+ * 返回系统 DPI；运行在 Windows 7 等没有 GetDpiForSystem 的系统上时退回 96。
+ */
 static UINT system_dpi(void)
 {
     if (p_get_dpi_for_system != NULL)
@@ -58,6 +69,9 @@ static UINT system_dpi(void)
     return 96;
 }
 
+/*
+ * 返回某个窗口所在显示器（Per-Monitor V2）的 DPI；hwnd 为 NULL 时退回系统 DPI。
+ */
 static UINT window_dpi(HWND hwnd)
 {
     if (p_get_dpi_for_window != NULL)
@@ -65,6 +79,11 @@ static UINT window_dpi(HWND hwnd)
     return system_dpi();
 }
 
+/*
+ * 把“客户区尺寸”扩展成“包含标题栏和边框的窗口尺寸”。
+ * 优先用 AdjustWindowRectExForDpi（会考虑目标显示器的 DPI），否则退回普通版本。
+ * rc 既是输入也是输出，调用后 rc 表示窗口矩形。
+ */
 static void adjust_window_rect(HWND hwnd, RECT *rc)
 {
     UINT dpi = hwnd ? window_dpi(hwnd) : system_dpi();
@@ -75,6 +94,10 @@ static void adjust_window_rect(HWND hwnd, RECT *rc)
     }
 }
 
+/*
+ * 运行时从 user32 动态取 DPI 相关函数指针，避免在旧系统上加载失败；
+ * 取不到的指针保持 NULL，各调用点都有 96 DPI 的退化路径。
+ */
 static void load_dpi_functions(void)
 {
     HMODULE user32 = GetModuleHandleW(L"user32.dll");
@@ -90,6 +113,10 @@ static void load_dpi_functions(void)
     }
 }
 
+/*
+ * 声明进程为 Per-Monitor V2 DPI 感知。必须在创建任何窗口之前调用，
+ * 否则 Windows 会对窗口做位图拉伸，界面发虚。
+ */
 static void enable_dpi_awareness(void)
 {
     HMODULE user32 = GetModuleHandleW(L"user32.dll");
@@ -102,11 +129,17 @@ static void enable_dpi_awareness(void)
     }
 }
 
+/*
+ * 设置标题栏外观：圆角、深色/浅色边框与标题栏底色。
+ * 这些是 Windows 11 的 DWM 属性，旧系统会忽略（DwmSetWindowAttribute 返回失败但不影响功能）。
+ * caption/border 必须和界面主色一致，否则标题栏和客户区之间会出现色带。
+ */
 static void set_dark_frame(HWND hwnd)
 {
     BOOL dark = TRUE;
-    COLORREF caption = RGB(17, 22, 38);
-    COLORREF border = RGB(17, 22, 38);
+    /* 标题栏跟随界面主色，避免和浅色客户区之间出现深色横条。 */
+    COLORREF caption = RGB(32, 27, 24);
+    COLORREF border = RGB(32, 27, 24);
     int corner = 2; /* DWMWCP_ROUND */
     DwmSetWindowAttribute(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, &dark,
                           sizeof(dark));
@@ -118,6 +151,10 @@ static void set_dark_frame(HWND hwnd)
     DwmSetWindowAttribute(hwnd, DWMWA_BORDER_COLOR, &border, sizeof(border));
 }
 
+/*
+ * 计算首次显示的客户区逻辑尺寸：默认 1120x720，并按当前工作区（去掉任务栏）
+ * 留出 28px/46px 余量后夹紧，最小保证 900x560，避免小屏幕上窗口超出屏幕。
+ */
 static void initial_client_size(int *out_w, int *out_h)
 {
     RECT work;
@@ -136,6 +173,10 @@ static void initial_client_size(int *out_w, int *out_h)
     *out_h = (int)(h + 0.5f);
 }
 
+/*
+ * 释放双缓冲位图并恢复 DC 里原来的位图。位图已经选中时必须先 SelectObject 旧对象，
+ * 否则 DeleteObject 失败并泄漏 GDI 句柄。
+ */
 static void erase_backbuffer(void)
 {
     if (g_membmp != NULL) {
@@ -147,6 +188,10 @@ static void erase_backbuffer(void)
     }
 }
 
+/*
+ * 按当前客户区尺寸准备内存 DC 和兼容位图；尺寸不变时复用已有位图。
+ * 返回 0 表示创建失败（调用者退回普通 FillRect 绘制）。
+ */
 static int prepare_backbuffer(HDC hdc, int width, int height)
 {
     if (g_memdc == NULL)
@@ -169,6 +214,11 @@ static int prepare_backbuffer(HDC hdc, int width, int height)
     return 1;
 }
 
+/*
+ * WM_PAINT 的整帧绘制：把客户区换算成 96 DPI 逻辑尺寸交给 App，
+ * 在内存 DC 上用 GDI+ 绘制，再 BitBlt 一次性贴到屏幕。
+ * pw/ph 为 0（窗口最小化）时直接返回。
+ */
 static void render_window(HWND hwnd)
 {
     PAINTSTRUCT ps;
@@ -217,6 +267,11 @@ static void render_window(HWND hwnd)
     EndPaint(hwnd, &ps);
 }
 
+/*
+ * 主窗口消息处理。鼠标坐标在此处从像素换算成 96 DPI 逻辑坐标，
+ * 键盘、滚轮、拖放、定时器和 worker 线程投递的 WM_APP_JOB_* 消息都转给 App。
+ * WM_APP_JOB_PROGRESS/WM_APP_JOB_DONE 是 worker 线程与 UI 线程之间唯一的同步点。
+ */
 static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 {
     switch (msg) {
@@ -384,6 +439,10 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
     return DefWindowProcW(hwnd, msg, wp, lp);
 }
 
+/*
+ * 无窗口渲染时把阶段名追加到 dist\\render.log，便于排查“截图失败卡在哪一步”。
+ * 正式运行不会写这个文件。
+ */
 static void render_log(const char *stage)
 {
     FILE *f = fopen("dist\\render.log", "ab");
@@ -393,6 +452,10 @@ static void render_log(const char *stage)
     }
 }
 
+/*
+ * 在系统已注册的 GDI+ 编码器里按 MIME 查找 CLSID；找不到返回 -1。
+ * info 数组由 GDI+ 分配在调用者的 malloc 缓冲里，用完 free 即可。
+ */
 static int get_encoder_clsid(const wchar_t *mime, CLSID *clsid)
 {
     UINT count = 0, size = 0, i;
@@ -416,6 +479,11 @@ static int get_encoder_clsid(const wchar_t *mime, CLSID *clsid)
     return found ? 0 : -1;
 }
 
+/*
+ * 无窗口渲染一帧到 PNG：建 32 位 ARGB 位图 → 建 Graphics → 建 App（hwnd 为空）
+ * → 可选加载演示数据/打开文件/切页/开弹窗 → app_render → 保存。
+ * 返回 0 成功，-1 失败；失败原因通过 render_log 留在日志里。
+ */
 static int render_to_png(const wchar_t *path, int demo,
                          const wchar_t *open_path, int tab, int modal,
                          int width, int height)
@@ -427,6 +495,7 @@ static int render_to_png(const wchar_t *path, int demo,
     int ok = 0;
 
     render_log("start");
+    /* PARGB：预乘 alpha，后续画圆角和阴影时边缘不会有黑边。 */
     if (GdipCreateBitmapFromScan0(width, height, 0, PixelFormat32bppPARGB, NULL,
                                   &bitmap) != Ok)
         return -1;
@@ -455,6 +524,7 @@ static int render_to_png(const wchar_t *path, int demo,
         app_open_path(app, open_path);
         render_log("opened");
     }
+    /* 无窗口模式下没有 WM_TIMER，弹窗倒计时不会推进，截图里保留静态文案。 */
     app_set_tab(app, tab);
     if (modal > 0)
         app_open_modal(app, modal);
@@ -477,6 +547,10 @@ static int render_to_png(const wchar_t *path, int demo,
     return ok ? 0 : -1;
 }
 
+/*
+ * 解析 --render 系列的参数；返回 1 表示确实要进入无窗口模式。
+ * 缺省值：tab 0、无弹窗、1240x800；宽高有下限（900x600），tab 超出 0..2 时归零。
+ */
 static int parse_render_args(int argc, wchar_t **argv, const wchar_t **out,
                              int *demo, const wchar_t **open_path, int *tab,
                              int *modal, int *width, int *height)
@@ -513,6 +587,11 @@ static int parse_render_args(int argc, wchar_t **argv, const wchar_t **out,
     return *out != NULL;
 }
 
+/*
+ * 程序入口。顺序：DPI 感知 → 载入 DPI 函数 → GDI+ 启动 → 若带 --render 则渲染后退出
+ * → 注册窗口类 → 创建并居中窗口 → 创建 App → 消息循环。
+ * 退出时销毁 App、释放后台线程资源并 GdiplusShutdown。
+ */
 int WINAPI wWinMain(HINSTANCE instance, HINSTANCE prev, PWSTR cmdline,
                     int show)
 {

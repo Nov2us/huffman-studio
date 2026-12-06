@@ -1,9 +1,20 @@
 /*
- * app.c - document handling, file dialogs, interactions and animation.
+ * app.c - 应用状态机：文档生命周期、后台任务、批量队列、输入与动画。
  *
- * The rendering half lives in app_ui.c.  This file owns the state machine:
- * load -> build -> preview, plus the buttons that turn the preview into a
- * .huf file or restore a .huf archive.
+ * 绘制在 app_ui.c，这里只管“数据与行为”，分层很干净：
+ *
+ *   打开文件   read_whole_file -> loaded_build_plain/archive -> Loaded
+ *   提交文档   app_commit_document 把 Loaded 移交给 App，再建树/排序/布局
+ *   导出       app_compress -> 后台线程 huf_encode + 原子写 -> 完成层
+ *   交互       鼠标/键盘 -> dispatch_hit 命中表 -> 具体动作
+ *
+ * 三条主线索：
+ *   1. 所有耗时操作（读 256 MB 文件、编码、写盘）都在 app_job_thread 里跑，
+ *      UI 线程只收 WM_APP_JOB_PROGRESS / WM_APP_JOB_DONE 消息，绝不被卡住。
+ *   2. 一次拖入多个文件时由 AppBatch 排队，逐个“打开 -> 导出”，
+ *      失败不打断后面的文件，最后给一条汇总消息。
+ *   3. 命中区（hit）是绘制时顺手登记的矩形，输入时从后往前扫，
+ *      所以后画的浮层天然盖住底下的按钮。
  */
 #include "app_internal.h"
 #include "file_io.h"
@@ -23,12 +34,15 @@
 /* Small helpers                                                             */
 /* ------------------------------------------------------------------------- */
 
+/* 请求重画整帧；无窗口（--render）时 hwnd 为空，直接跳过。 */
 void app_invalidate(App *app)
 {
     if (app != NULL && app->hwnd != NULL)
         InvalidateRect(app->hwnd, NULL, FALSE);
 }
 
+/* 启动 15ms 的动画定时器并立即重画一次。
+ * 所有“需要过渡动画”的动作都靠它把循环踢起来，app_tick 里再决定何时停。 */
 void app_kick(App *app)
 {
     if (app == NULL || app->hwnd == NULL)
@@ -38,6 +52,8 @@ void app_kick(App *app)
     app_invalidate(app);
 }
 
+/* 弹出一条轻提示（底部 toast）。text 最多 255 个 wchar，error 决定配色；
+ * 提示存活 3.6 秒，由 app_tick 负责淡出并关掉定时器。 */
 void app_toast(App *app, const wchar_t *text, int error)
 {
     if (app == NULL || text == NULL || app->headless)
@@ -50,6 +66,8 @@ void app_toast(App *app, const wchar_t *text, int error)
     app_kick(app);
 }
 
+/* 把核心层返回的 UTF-8 错误文本转成宽字符，供界面显示。
+ * 转换失败时输出空串，调用方再回退到自己的中文兜底文案。 */
 void app_utf8_to_wide(const char *utf8, wchar_t *out, size_t out_count)
 {
     int written;
@@ -63,6 +81,7 @@ void app_utf8_to_wide(const char *utf8, wchar_t *out, size_t out_count)
         out[0] = 0;
 }
 
+/* 字节数 -> 人类可读的 B / KB / MB / GB，保留一到两位小数。 */
 void app_format_bytes(uint64_t bytes, wchar_t *out, size_t out_count)
 {
     if (out_count == 0)
@@ -78,6 +97,7 @@ void app_format_bytes(uint64_t bytes, wchar_t *out, size_t out_count)
                  (double)bytes / (1024.0 * 1024.0 * 1024.0));
 }
 
+/* 千分位格式化（3058 -> 3,058）。缓冲区不够时退化为不带逗号的原始数字。 */
 void app_format_count(uint64_t value, wchar_t *out, size_t out_count)
 {
     wchar_t digits[32];
@@ -100,6 +120,7 @@ void app_format_count(uint64_t value, wchar_t *out, size_t out_count)
     out[j] = 0;
 }
 
+/* 0..1 的小数 -> "27.4%"，统一保留一位小数。 */
 void app_format_pct(double fraction, wchar_t *out, size_t out_count)
 {
     if (out_count == 0)
@@ -107,6 +128,9 @@ void app_format_pct(double fraction, wchar_t *out, size_t out_count)
     swprintf(out, out_count, L"%.1f%%", fraction * 100.0);
 }
 
+/* 字节的短标签（表格“字节”列）：可打印字符加引号，
+ * 控制字符用 NUL/Tab/LF/CR/SP，其余用两位十六进制。
+ * 返回传入的缓冲区，方便直接塞进 swprintf 的参数里。 */
 const wchar_t *app_byte_short(unsigned char byte, wchar_t *buf, size_t count)
 {
     if (byte >= 33 && byte <= 126) {
@@ -125,6 +149,8 @@ const wchar_t *app_byte_short(unsigned char byte, wchar_t *buf, size_t count)
     return buf;
 }
 
+/* 字节的“字符”列：同上，但不可打印字节显示成 0xNN 形式，
+ * 空格单独写作“空格”，方便和 NUL 区分。 */
 const wchar_t *app_byte_char(unsigned char byte, wchar_t *buf, size_t count)
 {
     if (byte >= 33 && byte <= 126) {
@@ -147,11 +173,14 @@ const wchar_t *app_byte_char(unsigned char byte, wchar_t *buf, size_t count)
 /* Hits                                                                      */
 /* ------------------------------------------------------------------------- */
 
+/* 每帧绘制开始时清空命中表，绘制函数随后按实际布局重新登记。 */
 void app_hit_clear(App *app)
 {
     app->hit_count = 0;
 }
 
+/* 登记一个点击热区。表满时写调试输出而不是静默丢弃，
+ * 这样漏登记的控件在调试器里能立刻看出来。 */
 void app_hit_add(App *app, int id, RectF rect)
 {
     if (id == HIT_NONE)
@@ -166,6 +195,7 @@ void app_hit_add(App *app, int id, RectF rect)
     ++app->hit_count;
 }
 
+/* 从后往前找第一个包含 (x,y) 的热区：后登记的（浮层、弹窗）优先。 */
 int app_hit_at(App *app, float x, float y)
 {
     int i;
@@ -180,6 +210,7 @@ int app_hit_at(App *app, float x, float y)
 /* Paths and formatting                                                      */
 /* ------------------------------------------------------------------------- */
 
+/* 按最后一个反斜杠或斜杠把路径拆成目录与文件名，两者都做截断保护。 */
 static void split_path(const wchar_t *path, wchar_t *dir, size_t dir_count,
                        wchar_t *name, size_t name_count)
 {
@@ -212,6 +243,8 @@ static void split_path(const wchar_t *path, wchar_t *dir, size_t dir_count,
     }
 }
 
+/* 取扩展名并转大写（HUF/TXT）。没有扩展名、或点号出现在目录名里时返回空串；
+ * 以点开头的隐藏文件（.gitignore）不算扩展名。 */
 static void path_extension(const wchar_t *path, wchar_t *out, size_t count)
 {
     const wchar_t *p, *dot = NULL, *slash = NULL;
@@ -237,6 +270,8 @@ static void path_extension(const wchar_t *path, wchar_t *out, size_t count)
     out[len] = 0;
 }
 
+/* 读文件的最后修改时间，格式化成 "YYYY-MM-DD HH:MM"（本地时区）。
+ * 任何一步失败都留空串，界面显示为空而不是乱码。 */
 static void path_modified(const wchar_t *path, wchar_t *out, size_t count)
 {
     WIN32_FILE_ATTRIBUTE_DATA fad;
@@ -257,6 +292,8 @@ static void path_modified(const wchar_t *path, wchar_t *out, size_t count)
              st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute);
 }
 
+/* 生成文件头里的“类型”文字：归档 -> "HUF 归档"，
+ * 有扩展名 -> "TXT 文件"，没有扩展名 -> "二进制文件"。 */
 static void make_type_text(App *app)
 {
     if (app->is_archive)
@@ -272,6 +309,9 @@ static void make_type_text(App *app)
 /* Reading and writing files                                                 */
 /* ------------------------------------------------------------------------- */
 
+/* 一次性读入整个文件。先看大小再分配，超过 max_bytes（默认 256 MB）直接拒绝；
+ * 读取按 1 MB 分块循环，避免单次 ReadFile 的长度上限。
+ * 成功返回 0 并把 malloc 的缓冲区交给调用方；失败返回 -1 并写中文 err。 */
 static int read_whole_file(const wchar_t *path, uint8_t **out, size_t *out_size,
                            uint64_t max_bytes, wchar_t *err, size_t err_count)
 {
@@ -374,6 +414,8 @@ static float radial_angle(const HufTree *tree, HufNode *node, float *angles,
     return angle;
 }
 
+/* 把角度和深度换算成画布坐标：根在中心，内部节点半径随深度线性增长
+ * （0.18 起步避免挤在圆心），叶子固定在椭圆边界上。 */
 static int radial_layout(App *app, TreePos *pos)
 {
     int n = app->tree.node_count;
@@ -409,6 +451,8 @@ static int radial_layout(App *app, TreePos *pos)
     return 0;
 }
 
+/* 构建树图布局：分配坐标数组、径向摆放、记录外接框中心与尺寸。
+ * 之后缩放/平移都以 world_cx/cy 为基准，tree_fit=1 表示“自动适应画布”。 */
 int app_tree_layout_build(App *app)
 {
     TreePos *pos;
@@ -453,6 +497,7 @@ typedef struct {
     uint64_t freq;
 } OrderItem;
 
+/* 编码表排序：频率从高到低，频率相同按字节值升序，保证结果稳定。 */
 static int order_compare(const void *a, const void *b)
 {
     const OrderItem *x = (const OrderItem *)a;
@@ -462,6 +507,8 @@ static int order_compare(const void *a, const void *b)
     return x->symbol - y->symbol;
 }
 
+/* 生成编码表的显示顺序：只收集出现过的字节，按 order_compare 排序，
+ * 结果写进 table_order[]，绘制与复制都以这个顺序为准。 */
 void app_table_order_build(App *app)
 {
     OrderItem items[256];
@@ -486,6 +533,8 @@ void app_table_order_build(App *app)
 /* Document lifecycle                                                        */
 /* ------------------------------------------------------------------------- */
 
+/* 加载阶段的临时容器：所有者为 Loaded，成功提交时整体移交给 App。
+ * original/archive 通常直接指向 raw 的内部，不能重复释放。 */
 typedef struct {
     uint8_t  *raw;
     size_t    raw_size;
@@ -499,6 +548,8 @@ typedef struct {
     int       is_archive;
 } Loaded;
 
+/* 释放加载中的文档。original/archive 指向 raw 时不单独释放，
+ * 避免同一块内存被 free 两次。 */
 static void loaded_release(Loaded *doc)
 {
     if (doc == NULL)
@@ -545,6 +596,8 @@ static int loaded_build_plain(Loaded *doc, uint8_t *raw, size_t raw_size,
     return 0;
 }
 
+/* 打开 .huf：解析头 -> 校验魔数/CRC -> 解压出原文 -> 用原文重建树。
+ * 归档里声明的大小同样受 max_bytes 限制，防止解压炸弹。 */
 static int loaded_build_archive(Loaded *doc, uint8_t *raw, size_t raw_size,
                                 uint64_t max_bytes, char *err, size_t err_count)
 {
@@ -576,6 +629,8 @@ static int loaded_build_archive(Loaded *doc, uint8_t *raw, size_t raw_size,
     return 0;
 }
 
+/* 清空当前文档：释放树、原始数据、归档数据与布局，并把所有与文档相关的
+ * 显示字段复位（文件名、路径、大小、滚动位置、缩放、标签页）。 */
 static void app_clear_document(App *app)
 {
     if (app->tree_valid)
@@ -619,6 +674,9 @@ static void app_clear_document(App *app)
     app->about = 0;
 }
 
+/* 把加载结果提交为“当前文档”：先清空旧文档，再整体接管 Loaded 的缓冲区
+ * 和树（所有权转移），随后补全显示信息、建表序、建树布局并启动动画。
+ * demo=1 时不写磁盘路径，标题用 display_name。 */
 static void app_commit_document(App *app, Loaded *doc, const wchar_t *path,
                                 const wchar_t *display_name, int demo)
 {
@@ -683,6 +741,9 @@ static void app_commit_document(App *app, Loaded *doc, const wchar_t *path,
     app_kick(app);
 }
 
+/* 同步打开文件，只在无窗口模式（--render / 测试）下使用。
+ * 有窗口时走 app_start_job() 的异步路径，避免大文件卡住消息循环。
+ * 返回 1 表示已提交文档，0 表示失败（错误已通过 toast 显示）。 */
 static int app_load_path_sync(App *app, const wchar_t *path)
 {
     uint8_t *raw = NULL;
@@ -744,12 +805,15 @@ static int app_load_path_sync(App *app, const wchar_t *path)
 /* P0-2: background jobs                                                     */
 /* ------------------------------------------------------------------------- */
 
+/* 后台线程要做的三种活：打开（读+建树）、编码写盘、解压写盘。 */
 typedef enum {
     APP_JOB_OPEN = 1,
     APP_JOB_COMPRESS,
     APP_JOB_DECOMPRESS
 } AppJobKind;
 
+/* 一个后台任务的全部输入输出。由 UI 线程 malloc，worker 填结果，
+ * 结束后在 app_job_done 里统一释放；路径用固定数组避免跨线程管理字符串。 */
 typedef struct {
     App           *app;
     int            kind;
@@ -764,6 +828,8 @@ typedef struct {
 } AppJob;
 
 /* P2-7：一次拖入多个文件时的队列。 */
+/* 批量队列：一份路径列表 + 当前进度。phase 0 表示正在“打开”，
+ * phase 1 表示已经打开、正在“导出”，两个阶段共用同一个 worker 通道。 */
 typedef struct {
     wchar_t      **paths;
     int            count;
@@ -777,6 +843,7 @@ typedef struct {
     wchar_t        first_error[512];
 } AppBatch;
 
+/* 释放 worker 的产物（文档缓冲区或归档字节），可重复调用。 */
 static void job_release(AppJob *job)
 {
     if (job == NULL)
@@ -786,6 +853,8 @@ static void job_release(AppJob *job)
     job->archive = NULL;
 }
 
+/* 上报进度：先写原子变量给 UI 线程读，再 PostMessage 触发重绘。
+ * 用 PostMessage 而不是 SendMessage，worker 永远不会被 UI 阻塞。 */
 static void job_report(AppJob *job, int percent)
 {
     App *app = job->app;
@@ -798,17 +867,20 @@ static void job_report(AppJob *job, int percent)
         PostMessageW(app->hwnd, WM_APP_JOB_PROGRESS, (WPARAM)percent, 0);
 }
 
+/* 非阻塞地检查取消事件，worker 在几个关键点之间调用它。 */
 static int job_is_cancelled(AppJob *job)
 {
     return WaitForSingleObject(job->app->job_cancel, 0) == WAIT_OBJECT_0;
 }
 
+/* 记录宽字符错误文本，NULL 时给一句通用兜底。 */
 static void job_set_error(AppJob *job, const wchar_t *message)
 {
     wcsncpy(job->err, message != NULL ? message : L"操作失败。", 511);
     job->err[511] = 0;
 }
 
+/* 核心层返回 UTF-8 错误，这里转成宽字符；转不出来才用 fallback。 */
 static void job_set_error_narrow(AppJob *job, const char *message,
                                  const wchar_t *fallback)
 {
@@ -821,6 +893,15 @@ static void job_set_error_narrow(AppJob *job, const char *message,
         job->err[511] = 0;
 }
 
+/* 后台线程主体。
+ *
+ * OPEN：读文件 -> 判断是归档还是普通文件 -> 建 Loaded -> 用 PostMessage
+ *       把“完成”交给 UI 线程提交（提交必须在 UI 线程做，因为要动 App）。
+ * COMPRESS：优先复用 app->archive（之前保存过），否则现编码，再原子写盘。
+ * DECOMPRESS：原文早已在内存里（打开归档时解压过），这里只做原子写盘。
+ *
+ * 每个阶段之间检查取消；线程结束时总是 PostMessage(WM_APP_JOB_DONE)，
+ * UI 线程在 app_job_done 里 join 它，保证之后再无并发访问。 */
 static unsigned __stdcall app_job_thread(void *param)
 {
     AppJob *job = (AppJob *)param;
@@ -942,6 +1023,7 @@ finished:
     return 0;
 }
 
+/* 取路径最后一段，用于进度层显示“正在处理 xxx”。 */
 static const wchar_t *job_file_name(const wchar_t *path)
 {
     const wchar_t *name = path;
@@ -955,6 +1037,10 @@ static const wchar_t *job_file_name(const wchar_t *path)
     return name;
 }
 
+/* 启动一个后台任务并立刻返回：
+ * 返回 1 表示已启动，0 表示当前有任务在跑（调用方自己提示），
+ * -1 表示资源不足（已 toast）。pending_action 让“拖入即压缩/解压”在
+ * 打开完成后再接着走一步。 */
 static int app_start_job(App *app, int kind, const wchar_t *path,
                          const wchar_t *out, int pending_action)
 {
@@ -1027,12 +1113,15 @@ static int app_start_job(App *app, int kind, const wchar_t *path,
     return 1;
 }
 
+/* WC_APP_JOB_PROGRESS 的处理入口：只重画，不做别的（进度值由 worker 写）。 */
 void app_job_progress(App *app)
 {
     if (app != NULL && app->job_busy)
         app_invalidate(app);
 }
 
+/* 请求取消：置标志、SetEvent 唤醒 worker，并同步更新进度层文案。
+ * 批量模式还会把队列标记为取消，避免当前文件结束后又启动下一个。 */
 void app_cancel_job(App *app)
 {
     if (app == NULL || !app->job_busy || app->job_cancel == NULL)
@@ -1049,6 +1138,13 @@ void app_cancel_job(App *app)
 static void app_batch_handle_done(App *app, AppJob *job);
 static void app_batch_free(AppBatch *batch);
 
+/* 后台任务完成的统一收口（UI 线程）。
+ *
+ * 1) join worker、关掉取消事件，此后 App 不再被 worker 触碰；
+ * 2) 批量模式把控制权交给 app_batch_handle_done；
+ * 3) 单任务按 kind 落地：打开则提交文档，压缩则接管归档字节，
+ *    解压则弹出“解压完成”层（6 秒后自动收起）；
+ * 4) 失败/取消只弹 toast，绝不改动原文件（写盘是原子的）。 */
 void app_job_done(App *app)
 {
     AppJob *job;
@@ -1130,6 +1226,9 @@ void app_job_done(App *app)
             app->modal_out_size = (uint64_t)app->original_size;
             app->modal = 3;
             app->modal_t = app->headless ? 1.0f : 0.0f;
+            /* 完成层 6 秒后自动收起：用户不必再手动找关闭按钮。 */
+            app->modal_close_at =
+                app->headless ? 0 : GetTickCount64() + 6000;
         }
     } else {
         if (cancelled) {
@@ -1161,6 +1260,7 @@ void app_job_done(App *app)
 /* P2-7: batch queue                                                         */
 /* ------------------------------------------------------------------------- */
 
+/* 释放批量队列及其拷贝的路径字符串。 */
 static void app_batch_free(AppBatch *batch)
 {
     int i;
@@ -1174,6 +1274,7 @@ static void app_batch_free(AppBatch *batch)
     free(batch);
 }
 
+/* 判断路径是否存在，用于自动起名时避开重名。 */
 static int batch_path_exists(const wchar_t *path)
 {
     return GetFileAttributesW(path) != INVALID_FILE_ATTRIBUTES;
@@ -1220,6 +1321,9 @@ static void batch_output_path(const wchar_t *source, int action,
     }
 }
 
+/* 决定一个路径在批量模式下该做什么：1 压缩、2 解压、0 跳过。
+ * zone 是拖放区域（1 压缩区 / 2 解压区 / 0 自动），
+ * 区域与文件类型冲突时返回 0 并计为失败。 */
 static int batch_action_for(const wchar_t *path, int zone)
 {
     wchar_t ext[32];
@@ -1233,6 +1337,7 @@ static int batch_action_for(const wchar_t *path, int zone)
     return is_huf ? 2 : 1;
 }
 
+/* 刷新进度层标题，例如“批量压缩 3/10 · 第 3/10 个 · a.txt”。 */
 static void app_batch_update_title(App *app)
 {
     AppBatch *batch = (AppBatch *)app->batch;
@@ -1249,6 +1354,8 @@ static void app_batch_update_title(App *app)
     app->job_detail[159] = 0;
 }
 
+/* 结束批量任务：汇总成功/失败数量（失败时带上第一条错误），
+ * 释放队列并把 job_busy 复位。 */
 static void app_batch_finish(App *app, int cancelled)
 {
     AppBatch *batch = (AppBatch *)app->batch;
@@ -1280,6 +1387,8 @@ static void app_batch_finish(App *app, int cancelled)
     app_kick(app);
 }
 
+/* 推进到下一个文件：跳过类型不匹配的条目，为当前文件启动 OPEN 任务。
+ * 全部处理完就收尾。 */
 static void app_batch_next(App *app)
 {
     AppBatch *batch = (AppBatch *)app->batch;
@@ -1322,6 +1431,10 @@ static void app_batch_next(App *app)
     app_batch_finish(app, 0);
 }
 
+/* 批量队列的状态推进：
+ * 打开失败 -> 记失败、下一个；
+ * 打开成功 -> 提交文档、算输出名、启动 COMPRESS/DECOMPRESS；
+ * 写盘完成 -> 记成功、下一个。 */
 static void app_batch_handle_done(App *app, AppJob *job)
 {
     AppBatch *batch = (AppBatch *)app->batch;
@@ -1375,6 +1488,8 @@ static void app_batch_handle_done(App *app, AppJob *job)
     app_batch_next(app);
 }
 
+/* 建立批量队列并启动第一项。路径会逐个 _wcsdup 拷走，
+ * 调用方随后可以立即释放自己的数组。 */
 static void app_batch_start(App *app, const wchar_t **paths, int count, int zone)
 {
     AppBatch *batch;
@@ -1412,6 +1527,7 @@ static void app_batch_start(App *app, const wchar_t **paths, int count, int zone
     app_batch_next(app);
 }
 
+/* 打开路径的统一入口：有窗口走异步任务，无窗口（--render/测试）走同步。 */
 static void app_open_path_ex(App *app, const wchar_t *path, int pending_action)
 {
     if (app == NULL || path == NULL || path[0] == 0)
@@ -1428,11 +1544,15 @@ static void app_open_path_ex(App *app, const wchar_t *path, int pending_action)
     app_start_job(app, APP_JOB_OPEN, path, NULL, pending_action);
 }
 
+/* 打开路径（不做后续动作）。 */
 void app_open_path(App *app, const wchar_t *path)
 {
     app_open_path_ex(app, path, 0);
 }
 
+/* 打开文件对话框。mode：0 任意文件，1 只收 .huf，2 只收普通文件。
+ * 压缩/解压两种模式允许多选；多选返回值是“目录\0文件1\0文件2\0\0”，
+ * 这里把它拆成完整路径数组后交给批量队列。 */
 static void open_file_dialog(App *app, int mode)
 {
     OPENFILENAMEW ofn;
@@ -1529,11 +1649,13 @@ static void open_file_dialog(App *app, int mode)
     }
 }
 
+/* 工具栏“打开文件”按钮：不限类型。 */
 void app_open_dialog(App *app)
 {
     open_file_dialog(app, 0);
 }
 
+/* 在资源管理器里定位文件（explorer /select,...），用于“打开所在文件夹”。 */
 static void reveal_path(App *app, const wchar_t *path)
 {
     wchar_t args[33000];
@@ -1543,6 +1665,8 @@ static void reveal_path(App *app, const wchar_t *path)
     ShellExecuteW(app->hwnd, L"open", L"explorer.exe", args, NULL, SW_SHOWNORMAL);
 }
 
+/* 生成内置示例文本（150 段英文，约 32 KB）并直接提交为当前文档，
+ * 让第一次打开程序的用户不必先找文件就能看到完整界面。 */
 void app_load_demo(App *app)
 {
     static const char *seed =
@@ -1575,6 +1699,8 @@ void app_load_demo(App *app)
     app_toast(app, L"已载入示例文本 · 切换标签查看编码树和编码表", 0);
 }
 
+/* 拖入单个文件：按落点判断属于压缩区还是解压区，类型不符时给出提示；
+ * 落点不在任何卡片内时按扩展名自动选择区域。 */
 void app_drop_file_at(App *app, const wchar_t *path, float x, float y)
 {
     wchar_t ext[32];
@@ -1612,11 +1738,13 @@ void app_drop_file_at(App *app, const wchar_t *path, float x, float y)
     app_open_path_ex(app, path, zone);
 }
 
+/* 拖入单个文件且没有坐标（例如命令行触发），交给自动判断。 */
 void app_drop_file(App *app, const wchar_t *path)
 {
     app_drop_file_at(app, path, -1.0f, -1.0f);
 }
 
+/* 一次拖入多个文件：单个走普通流程，多个进入批量队列。 */
 void app_drop_files_at(App *app, const wchar_t **paths, int count,
                        float x, float y)
 {
@@ -1642,6 +1770,7 @@ void app_drop_files_at(App *app, const wchar_t **paths, int count,
     app_batch_start(app, paths, count, zone);
 }
 
+/* 多文件入口（区域已由调用方确定，例如多选对话框）。 */
 void app_drop_files(App *app, const wchar_t **paths, int count, int zone)
 {
     if (app == NULL || paths == NULL || count <= 0)
@@ -1661,6 +1790,8 @@ void app_drop_files(App *app, const wchar_t **paths, int count, int zone)
 /* Save / compress / decompress                                              */
 /* ------------------------------------------------------------------------- */
 
+/* 计算保存对话框的默认文件名：
+ * 压缩 -> name.huf；解压 -> 去掉 .huf，没有扩展名时加 .out。 */
 static void default_output_name(const wchar_t *name, int decompress,
                                 wchar_t *out, size_t count)
 {
@@ -1682,6 +1813,7 @@ static void default_output_name(const wchar_t *name, int decompress,
     out[count - 1] = 0;
 }
 
+/* 通用“另存为”对话框：带覆盖确认，默认目录沿用当前文件所在目录。 */
 static int save_dialog(App *app, const wchar_t *default_name,
                        const wchar_t *title, const wchar_t *filter,
                        const wchar_t *ext, wchar_t *path, size_t count)
@@ -1711,6 +1843,7 @@ static int save_dialog(App *app, const wchar_t *default_name,
     return 1;
 }
 
+/* 已知输出路径时直接压缩（批量模式用，不弹保存框）。 */
 void app_compress_to_path(App *app, const wchar_t *out_path)
 {
     if (app == NULL || out_path == NULL || out_path[0] == 0)
@@ -1728,6 +1861,7 @@ void app_compress_to_path(App *app, const wchar_t *out_path)
     app_start_job(app, APP_JOB_COMPRESS, app->path, out_path, 0);
 }
 
+/* 已知输出路径时直接解压（批量模式用，不弹保存框）。 */
 void app_decompress_to_path(App *app, const wchar_t *out_path)
 {
     if (app == NULL || out_path == NULL || out_path[0] == 0)
@@ -1742,6 +1876,8 @@ void app_decompress_to_path(App *app, const wchar_t *out_path)
     app_start_job(app, APP_JOB_DECOMPRESS, app->path, out_path, 0);
 }
 
+/* “压缩为 .huf”按钮：没有文档时先让用户选文件；
+ * 已经是归档时给出提示；否则弹保存框并启动后台编码。 */
 void app_compress(App *app)
 {
     wchar_t def[640], out[32768];
@@ -1767,6 +1903,8 @@ void app_compress(App *app)
     app_compress_to_path(app, out);
 }
 
+/* “解压归档”按钮：没有文档时先选 .huf；
+ * 当前是普通文件时提示并弹出归档选择框；否则弹保存框并开始还原。 */
 void app_decompress(App *app)
 {
     wchar_t def[640], out[32768];
@@ -1797,6 +1935,8 @@ void app_decompress(App *app)
 /* Modal, tabs, clipboard and zoom                                           */
 /* ------------------------------------------------------------------------- */
 
+/* 打开/关闭弹层。modal=2 是“关于软件”整页（不是遮罩层），
+ * 所以走 about 标志；1 是讲解层，3 是“解压完成”层，3 会在 6 秒后自动收起。 */
 void app_open_modal(App *app, int modal)
 {
     if (modal < 0 || modal > 3)
@@ -1804,6 +1944,7 @@ void app_open_modal(App *app, int modal)
     if (modal == 2) {
         app->about = 1;
         app->modal = 0;
+        app->modal_close_at = 0;
         app->pressed = 0;
         app->hover = HIT_NONE;
         app_kick(app);
@@ -1811,16 +1952,22 @@ void app_open_modal(App *app, int modal)
     }
     app->modal = modal;
     app->modal_t = app->headless ? 1.0f : 0.0f;
+    /* 只有“完成”层会自动收起，讲解层和关于层由用户自己关闭。 */
+    app->modal_close_at =
+        (modal == 3) ? GetTickCount64() + 6000 : 0;
     app->pressed = 0;
     app->hover = HIT_NONE;
     app_kick(app);
 }
 
+/* 当前是否有遮罩弹层（关于页不算），输入处理据此拦截底层控件。 */
 int app_modal_open(App *app)
 {
     return app != NULL && app->modal != 0;
 }
 
+/* 切换压缩概览 / 哈夫曼树 / 编码表三个标签页；
+ * 有文档时切页会离开欢迎页，切到树页且尚未缩放时默认“适应画布”。 */
 void app_set_tab(App *app, int tab)
 {
     if (app == NULL || tab < 0 || tab > 2)
@@ -1836,6 +1983,7 @@ void app_set_tab(App *app, int tab)
     app_kick(app);
 }
 
+/* 把整型编码按 MSB-first 展开成 0101 字符串，供编码表和剪贴板使用。 */
 static void code_text(uint64_t code, int length, wchar_t *out, size_t count)
 {
     int i;
@@ -1853,6 +2001,8 @@ static void code_text(uint64_t code, int length, wchar_t *out, size_t count)
     out[length] = 0;
 }
 
+/* 把整张编码表以 TSV 写进剪贴板（字节/字符/频率/概率/编码/长度），
+ * 直接粘到 Excel 或报告里就能用。失败时按阶段给出不同的 toast。 */
 void app_clipboard_table(App *app)
 {
     size_t capacity, used = 0;
@@ -1921,6 +2071,8 @@ void app_clipboard_table(App *app)
     app_toast(app, L"编码表已复制，可以直接粘贴到表格或报告中。", 0);
 }
 
+/* 以鼠标位置为锚点缩放树图：先把锚点换算成世界坐标，改缩放后再反算平移，
+ * 保证光标下的那个节点停在原地。缩放范围 0.02x ~ 4x。 */
 void app_tree_zoom(App *app, float factor, float anchor_x, float anchor_y)
 {
     float old_scale, new_scale, cx, cy, wx, wy;
@@ -1947,6 +2099,8 @@ void app_tree_zoom(App *app, float factor, float anchor_x, float anchor_y)
 /* Input                                                                     */
 /* ------------------------------------------------------------------------- */
 
+/* 鼠标移动：处理拖动画布、拖表格滚动条、更新悬停高亮与叶子节点吸附。
+ * 只有在真的发生变化时才重画，避免无意义的整帧刷新。 */
 void app_mouse_move(App *app, float x, float y)
 {
     int new_hover, changed = 0;
@@ -2025,6 +2179,7 @@ void app_mouse_move(App *app, float x, float y)
         app_invalidate(app);
 }
 
+/* 鼠标离开窗口：清掉悬停状态和鼠标跟踪标志。 */
 void app_mouse_leave(App *app)
 {
     int changed = app->hover != HIT_NONE || app->tree_hover != -1;
@@ -2035,6 +2190,7 @@ void app_mouse_leave(App *app)
         app_invalidate(app);
 }
 
+/* 把鼠标 y 映射成表格滚动位置（拖动滚动条时用）。 */
 static void table_scroll_to(App *app, float y)
 {
     float max_scroll = (float)(app->table_count - app->table_visible);
@@ -2049,6 +2205,8 @@ static void table_scroll_to(App *app, float y)
     }
 }
 
+/* 按下鼠标：任务进行中只允许按“取消”；有弹层时只响应弹层内热区；
+ * 树图画布和表格滚动条进入拖拽；其余记录 pressed 等抬起时判定点击。 */
 void app_mouse_down(App *app, float x, float y)
 {
     int hit;
@@ -2103,6 +2261,8 @@ void app_mouse_down(App *app, float x, float y)
 
 static void dispatch_hit(App *app, int id);
 
+/* 抬起鼠标：只有“按下与抬起在同一个热区”才算一次点击，
+ * 结束拖拽时释放鼠标捕获。 */
 void app_mouse_up(App *app, float x, float y)
 {
     int hit;
@@ -2139,6 +2299,7 @@ void app_mouse_up(App *app, float x, float y)
     app_invalidate(app);
 }
 
+/* 滚轮：树页缩放，表格页滚动 3 行；有任务或弹层时忽略。 */
 void app_mouse_wheel(App *app, float x, float y, int delta)
 {
     if (app->job_busy || app->modal != 0)
@@ -2158,6 +2319,8 @@ void app_mouse_wheel(App *app, float x, float y, int delta)
     }
 }
 
+/* 点击分发表：把热区 id 翻译成具体动作。所有按钮行为都集中在这里，
+ * 绘制层只负责登记 id+矩形，两者互不知道对方的细节。 */
 static void dispatch_hit(App *app, int id)
 {
     switch (id) {
@@ -2264,6 +2427,8 @@ static void dispatch_hit(App *app, int id)
     }
 }
 
+/* 键盘：Esc 关闭/取消，F1 打开关于页，Ctrl+O/S/D/C 对应打开/压缩/解压/复制，
+ * Ctrl+1/2/3 切换标签页；有任务时只响应 Esc。 */
 void app_key_down(App *app, WPARAM key)
 {
     int ctrl = (GetKeyState(VK_CONTROL) & 0x8000) != 0;
@@ -2344,6 +2509,8 @@ static uint64_t app_read_max_bytes(void)
     return APP_MAX_BYTES;
 }
 
+/* 创建 App：hwnd 为空表示无窗口的渲染模式；dpi 决定逻辑坐标到像素的换算，
+ * width/height 是逻辑尺寸。这里还会初始化主题字体并读环境变量里的上限。 */
 App *app_create(HWND hwnd, float dpi, int width, int height)
 {
     App *app = (App *)calloc(1, sizeof(App));
@@ -2369,6 +2536,8 @@ App *app_create(HWND hwnd, float dpi, int width, int height)
     return app;
 }
 
+/* 销毁 App：先取消并 join 后台线程（worker 只 PostMessage，不会死锁），
+ * 再释放任务、批量队列、文档和主题字体。 */
 void app_destroy(App *app)
 {
     if (app == NULL)
@@ -2408,6 +2577,7 @@ void app_destroy(App *app)
     free(app);
 }
 
+/* 窗口尺寸或 DPI 变化时更新逻辑视口；还没手动缩放的树图继续保持“适应画布”。 */
 void app_set_view(App *app, int width, int height, float dpi)
 {
     if (app == NULL)
@@ -2423,6 +2593,11 @@ void app_set_view(App *app, int width, int height, float dpi)
     app_invalidate(app);
 }
 
+/* 每 15ms 的动画心跳。
+ *
+ * 推进三类过渡：环形图的 donut_t、标签页滑动 tab_pos、弹层淡入 modal_t；
+ * 同时处理 3.6 秒的 toast 过期和“解压完成”层的 6 秒倒计时。
+ * 只要还有动画在跑就继续开着定时器，全部静下来就 KillTimer 省电。 */
 void app_tick(App *app)
 {
     uint64_t now;
@@ -2458,6 +2633,13 @@ void app_tick(App *app)
         if (app->modal_t > 1.0f)
             app->modal_t = 1.0f;
         active = 1;
+    }
+    /* 完成层倒计时：到点自动关闭，同时保证倒计时数字每一帧都在刷新。 */
+    if (app->modal == 3 && app->modal_close_at != 0) {
+        if (now >= app->modal_close_at)
+            app_open_modal(app, 0);
+        else
+            active = 1;
     }
     if (app->toast_on) {
         uint64_t age = now - app->toast_start;

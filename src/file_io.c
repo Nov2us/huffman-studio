@@ -10,6 +10,10 @@
  *
  * 注意：临时文件必须和目标同目录/同卷；放到 %TEMP% 再 rename 可能变成
  * “复制 + 删除”，不再是原子替换。
+ *
+ * 调用方：app.c 在压缩/解压完成后调用 file_write_atomic，把整块结果写入
+ * 最终路径；本模块不关心内容格式，只保证“要么旧文件完好，要么新文件完整”。
+ * 所有接口返回 0 成功、-1 失败，失败原因写入宽字符缓冲区 err。
  */
 #include "file_io.h"
 
@@ -26,6 +30,10 @@ size_t g_file_io_fail_after = (size_t)-1;
 
 static volatile LONG g_temp_counter = 0;
 
+/*
+ * 把“动作描述 + Win32 错误码”格式化进调用方的宽字符缓冲区。
+ * err 可为 NULL；err_count 为 0 时不写入，始终避免越界。
+ */
 static void set_error(wchar_t *err, size_t err_count, const wchar_t *what,
                       DWORD code)
 {
@@ -47,6 +55,7 @@ static HANDLE create_temp_beside(const wchar_t *path, wchar_t **out_tmp,
     int attempt;
 
     *out_tmp = NULL;
+    /* 名字冲突时最多重试 32 次；进程 ID + 原子计数基本保证一次成功。 */
     for (attempt = 0; attempt < 32; ++attempt) {
         wchar_t *tmp = (wchar_t *)malloc(capacity * sizeof(wchar_t));
         HANDLE file;
@@ -77,6 +86,14 @@ static HANDLE create_temp_beside(const wchar_t *path, wchar_t **out_tmp,
     return INVALID_HANDLE_VALUE;
 }
 
+/*
+ * 原子地把 size 字节写入 path。
+ * 步骤：同目录建唯一临时文件 → 1 MB 分块 WriteFile → FlushFileBuffers
+ *       → 关闭 → MoveFileExW(REPLACE_EXISTING | WRITE_THROUGH)。
+ * 任意一步失败都只删除临时文件，path 保持原样。
+ * data 由调用者持有，本函数只读；path 必须是完整绝对/相对路径而非目录。
+ * 返回 0 成功，-1 失败（err 内是中文原因 + 错误码）。
+ */
 int file_write_atomic(const wchar_t *path, const void *data, size_t size,
                       wchar_t *err, size_t err_count)
 {

@@ -19,6 +19,8 @@
 #define APP_MAX_BYTES ((uint64_t)256 * 1024 * 1024)
 #define APP_MAX_HITS  96
 
+/* 所有可点击区域的 id。绘制时登记矩形，鼠标抬起时按 id 分发动作。
+ * 命名规则：HIT_ 前缀 + 位置/动作，MODAL 系列属于弹层内部。 */
 typedef enum {
     HIT_NONE = 0,
     HIT_OPEN,
@@ -49,11 +51,13 @@ typedef enum {
     HIT_JOB_CANCEL
 } HitId;
 
+/* 一个热区：id + 逻辑像素矩形。每帧清空重登记，最多 APP_MAX_HITS 个。 */
 typedef struct {
     int   id;
     RectF rect;
 } Hit;
 
+/* 树节点的世界坐标（画布自己的一套坐标系，缩放/平移前）。 */
 typedef struct {
     float x;
     float y;
@@ -98,6 +102,7 @@ struct App {
     float     donut_t;
     int       modal;            /* 0 none, 1 principles, 2 about, 3 success */
     float     modal_t;
+    uint64_t  modal_close_at;    /* 完成层自动收起的时刻；0 表示不自动收起 */
     uint64_t  last_tick;
     int       timer_on;
 
@@ -171,7 +176,8 @@ struct App {
     uint64_t  toast_start;
 };
 
-/* app.c ------------------------------------------------------------------ */
+/* app.c 提供给绘制层和 main.c 的内部工具：
+ * 重绘调度、toast、UTF-8 转换、数字格式化、字节显示、树/表布局、剪贴板。 */
 void app_invalidate(App *app);
 void app_kick(App *app);
 void app_toast(App *app, const wchar_t *text, int error);
@@ -186,12 +192,12 @@ void app_clipboard_table(App *app);
 int  app_tree_layout_build(App *app);
 void app_table_order_build(App *app);
 
-/* hit testing ------------------------------------------------------------ */
+/* 热区登记与命中查询（app_ui.c 画的时候登记，app.c 收鼠标时查询）。 */
 void app_hit_clear(App *app);
 void app_hit_add(App *app, int id, RectF rect);
 int  app_hit_at(App *app, float x, float y);
 
-/* app_ui.c --------------------------------------------------------------- */
+/* 绘制层入口：整帧渲染、鼠标指针形状、对勾图元。 */
 void app_ui_render(App *app, GpGraphics *g);
 int  app_ui_cursor(App *app);
 void app_ui_draw_checkmark(GpGraphics *g, float cx, float cy, float size,

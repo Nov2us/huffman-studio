@@ -27,34 +27,53 @@
 /* Small utilities                                                           */
 /* ------------------------------------------------------------------------- */
 
+/*
+ * 将一条 UTF-8 错误文本复制进调用方提供的缓冲区。
+ * err 可为 NULL（调用者不关心原因），缓冲区不足时 snprintf 会安全截断。
+ */
 static void set_error(char *err, size_t err_size, const char *message)
 {
     if (err != NULL && err_size > 0)
         snprintf(err, err_size, "%s", message);
 }
 
+/*
+ * 从小端字节流读取 16 位无符号整数（归档格式统一小端）。
+ */
 static uint16_t read_le16(const uint8_t *p)
 {
     return (uint16_t)((uint16_t)p[0] | ((uint16_t)p[1] << 8));
 }
 
+/*
+ * 从小端字节流读取 32 位无符号整数。
+ */
 static uint32_t read_le32(const uint8_t *p)
 {
     return (uint32_t)p[0] | ((uint32_t)p[1] << 8) |
            ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
 }
 
+/*
+ * 从小端字节流读取 64 位无符号整数（原始大小字段用 64 位）。
+ */
 static uint64_t read_le64(const uint8_t *p)
 {
     return (uint64_t)read_le32(p) | ((uint64_t)read_le32(p + 4) << 32);
 }
 
+/*
+ * 把 16 位整数按小端写入调用方的缓冲区，调用者保证 p 有 2 字节空间。
+ */
 static void write_le16(uint8_t *p, uint16_t v)
 {
     p[0] = (uint8_t)(v & 0xFF);
     p[1] = (uint8_t)((v >> 8) & 0xFF);
 }
 
+/*
+ * 把 32 位整数按小端写入，调用者保证 p 有 4 字节空间。
+ */
 static void write_le32(uint8_t *p, uint32_t v)
 {
     p[0] = (uint8_t)(v & 0xFF);
@@ -63,6 +82,9 @@ static void write_le32(uint8_t *p, uint32_t v)
     p[3] = (uint8_t)((v >> 24) & 0xFF);
 }
 
+/*
+ * 把 64 位整数按小端写入，调用者保证 p 有 8 字节空间。
+ */
 static void write_le64(uint8_t *p, uint64_t v)
 {
     write_le32(p, (uint32_t)(v & 0xFFFFFFFFu));
@@ -76,6 +98,12 @@ static void write_le64(uint8_t *p, uint64_t v)
 static uint32_t g_crc_table[256];
 static int      g_crc_ready = 0;
 
+/*
+ * 惰性初始化 CRC32 查找表。
+ * 表按 IEEE 802.3 反射多项式 0xEDB88320 生成；首次调用后 g_crc_ready 置位，
+ * 后续调用直接返回。初始化不是线程安全的，但编码/解码都在同一 worker 线程，
+ * 重复初始化只会重复计算同样的表，不会破坏结果。
+ */
 static void crc_init(void)
 {
     uint32_t i, j, c;
@@ -90,6 +118,10 @@ static void crc_init(void)
     g_crc_ready = 1;
 }
 
+/*
+ * 计算整块数据的 CRC32（IEEE 802.3，反射，初值与终值均异或 0xFFFFFFFF）。
+ * data 为 NULL 且 size 为 0 时返回 0；不做分块增量计算，调用者一次传入整块。
+ */
 uint32_t huf_crc32(const uint8_t *data, size_t size)
 {
     uint32_t crc = 0xFFFFFFFFu;
@@ -110,6 +142,11 @@ typedef struct {
     int       count;
 } NodeHeap;
 
+/*
+ * 最小堆的比较函数：先比权重，权重相同时比 order。
+ * order 让“同权重”也有确定顺序（叶子用符号值，内部节点用 256+下标），
+ * 因此同一输入永远得到同一棵树和同一份码表。
+ */
 static int node_less(const HufNode *a, const HufNode *b)
 {
     if (a->weight != b->weight)
@@ -117,6 +154,9 @@ static int node_less(const HufNode *a, const HufNode *b)
     return a->order < b->order;
 }
 
+/*
+ * 把节点上浮插入最小堆。heap->items 的容量由调用者预留（最多 2*used 个指针）。
+ */
 static void heap_push(NodeHeap *heap, HufNode *node)
 {
     int i = heap->count++;
@@ -130,6 +170,9 @@ static void heap_push(NodeHeap *heap, HufNode *node)
     heap->items[i] = node;
 }
 
+/*
+ * 弹出堆顶（最小节点）并下沉修复堆序。调用前必须保证 heap->count > 0。
+ */
 static HufNode *heap_pop(NodeHeap *heap)
 {
     HufNode *top = heap->items[0];
@@ -161,6 +204,9 @@ static HufNode *heap_pop(NodeHeap *heap)
 /* Tree construction and canonical codes                                     */
 /* ------------------------------------------------------------------------- */
 
+/*
+ * 释放树节点池并清零指针，但保留结构体里的统计量（freq/entropy 等）。
+ */
 static void tree_release_storage(HufTree *tree)
 {
     free(tree->nodes);
@@ -169,6 +215,9 @@ static void tree_release_storage(HufTree *tree)
     tree->node_count = 0;
 }
 
+/*
+ * 释放一棵树占用的全部动态内存并把结构体清零；允许重复调用，tree 为 NULL 时安全返回。
+ */
 void huf_tree_free(HufTree *tree)
 {
     if (tree == NULL)
@@ -177,6 +226,13 @@ void huf_tree_free(HufTree *tree)
     memset(tree, 0, sizeof(*tree));
 }
 
+/*
+ * 根据每个符号的码长重建规范哈夫曼码（canonical code）。
+ * 算法：先统计每个长度有多少个码字（count），再按“短码在前、同长按符号值递增”
+ * 递推出每个长度的首个码（next），最后给同长度的符号依次分配。
+ * 只有一个符号时特判为 1 位码 0，否则单符号文件会得到 0 位码而无法编码。
+ * 返回 0 成功；码长超过 HUF_MAX_CODE_LEN 或前缀码空间溢出时返回 -1 并写 err。
+ */
 static int assign_canonical_codes(HufTree *tree, char *err, size_t err_size)
 {
     int count[HUF_MAX_CODE_LEN + 1];
@@ -232,6 +288,12 @@ static int assign_canonical_codes(HufTree *tree, char *err, size_t err_size)
     return 0;
 }
 
+/*
+ * 统计频率并构建哈夫曼树，同时把码表、码长、平均码长、熵和编码效率填进 tree。
+ * 流程：计数 → 为每个出现过的字节建叶子 → 反复取出最小两棵合并 →
+ * 迭代 DFS 求每个叶子的深度（即码长）→ 生成规范码 → 计算统计量。
+ * 返回 0 成功，-1 失败（err 写入原因）；失败时 tree 已被释放，可安全再次使用。
+ */
 int huf_build(const uint8_t *data, size_t size, HufTree *tree,
               char *err, size_t err_size)
 {
@@ -265,6 +327,7 @@ int huf_build(const uint8_t *data, size_t size, HufTree *tree,
         }
     }
     tree->used_count = used;
+    /* 码长表每个符号占 2 字节：符号值 + 码长。 */
     tree->header_bytes = HUF_HEADER_FIXED + (uint64_t)used * 2u;
 
     if (used == 0) {
@@ -312,6 +375,7 @@ int huf_build(const uint8_t *data, size_t size, HufTree *tree,
         parent->parent = NULL;
         parent->weight = a->weight + b->weight;
         parent->symbol = -1;
+        /* 内部节点 order 排在所有叶子之后：权重相同时叶子先出堆，树形更稳定。 */
         parent->order = 256 + i;
         parent->bit = 0;
         a->parent = parent;
@@ -403,6 +467,10 @@ typedef struct {
     int      bits;
 } BitWriter;
 
+/*
+ * 把 code 的低 length 位按 MSB-first 顺序追加到输出位流，攒满 8 位就写一个字节。
+ * 这样解码端只需从高位到低位读，和规范码的自然书写顺序一致。
+ */
 static void bw_put(BitWriter *w, uint64_t code, int length)
 {
     while (length > 0) {
@@ -422,6 +490,11 @@ static void bw_put(BitWriter *w, uint64_t code, int length)
     }
 }
 
+/*
+ * 用已构建的码表把原始数据编码成归档字节流：先写 20 字节定长头 + 码长表，
+ * 再接位流并按字节补零。out 由本函数 malloc，所有权交给调用者，需 free。
+ * 返回 0 成功，-1 失败。
+ */
 int huf_encode(const HufTree *tree, const uint8_t *data, size_t size,
                uint8_t **out, size_t *out_size, char *err, size_t err_size)
 {
@@ -509,6 +582,10 @@ int huf_encode(const HufTree *tree, const uint8_t *data, size_t size,
     return 0;
 }
 
+/*
+ * 一步完成“建树 + 编码”的便捷入口，供压缩流程直接调用。
+ * out 由本函数分配，调用者负责 free；返回 0/-1。
+ */
 int huf_compress(const uint8_t *data, size_t size,
                  uint8_t **out, size_t *out_size, char *err, size_t err_size)
 {
@@ -527,6 +604,12 @@ int huf_compress(const uint8_t *data, size_t size,
 /* Archive parsing                                                           */
 /* ------------------------------------------------------------------------- */
 
+/*
+ * 解析归档头：校验魔数 "HUF1"、版本 1、原始大小上限、码长表长度与合法性，
+ * 并按码长表重建解码所需的规范码（不改动 data 缓冲区）。
+ * archive 由本函数填满，其中指向 data 的字段只在 data 存活期间有效。
+ * 返回 0 成功，-1 表示不是合法归档（err 给出用户可读原因）。
+ */
 int huf_archive_parse(const uint8_t *data, size_t size, HufArchive *archive,
                       char *err, size_t err_size)
 {
@@ -643,6 +726,12 @@ int huf_archive_parse(const uint8_t *data, size_t size, HufArchive *archive,
 /* Decoding                                                                  */
 /* ------------------------------------------------------------------------- */
 
+/*
+ * 解码整个归档并校验 CRC32：先重建解码树，再逐位下降，每到一个叶子输出一个字节，
+ * 最后比对长度和校验和。max_output 是防御性上限，防止损坏文件把内存吃光。
+ * archive 可为 NULL（用内部临时结构）；out 由本函数 malloc，调用者负责 free。
+ * 返回 0 成功，-1 失败（不输出半成品）。
+ */
 int huf_decompress(const uint8_t *data, size_t size, size_t max_output,
                    uint8_t **out, size_t *out_size,
                    HufArchive *archive, char *err, size_t err_size)
