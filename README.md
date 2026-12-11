@@ -4,14 +4,14 @@
 
 [下载 Windows 程序和演示样本](https://github.com/Nov2us/huffman-studio/releases/tag/v2.1) · [答辩 PPT](docs/defense/HuffmanStudio-v2.1-Defense.pptx) · [使用说明](使用说明.md) · [现场演示提纲](docs/defense/答辩演示提纲.md)
 
-![32 MiB 样本的三维哈夫曼树与选中路径](docs/screenshots/tree-demo32-path.png)
+![Huffman Studio 深色工作台](docs/screenshots/interface-preview/workbench.png)
 
 ## 五分钟演示
 
 1. 在 Windows 10/11 打开程序，点击「体验示例」。程序在后台生成 **32 MiB** 的二进制样本，分析 **152 种字节**后打开树图。
 2. 按 **F11** 展开演示模式，拖动旋转。点击一片叶子，沿 0 / 1 高亮路径从底部根节点读出规范码。右侧会显示完整码字和频率。
 3. 按 **Esc** 退出演示，切换到「压缩概览」。样本的平均码长为 **5.59 bit/字节**，预计生成 **22.35 MiB** 的归档，节省 **30.2%**。
-4. 点击「压缩为 .huf」并保存。打开生成的归档，再解压到其他目录。程序在写出还原文件前检查 CRC32。
+4. 点击「压缩为 .huf」并保存。保存成功后程序会切到三维树，自动开始环绕。按空格或拖动可暂停。打开生成的归档，再解压到其他目录。程序在写出还原文件前检查 CRC32。
 
 | 操作 | 快捷方式 |
 | --- | --- |
@@ -21,7 +21,7 @@
 | 复位视角 | Home |
 | 复制当前码字或编码表 | Ctrl+C |
 
-[观看大样本环绕预览](docs/screenshots/tree-demo32-orbit.mp4) · [查看压缩概览](docs/screenshots/demo32-overview.png)
+[观看大样本环绕预览](docs/screenshots/tree-demo32-orbit.mp4) · [查看三维树](docs/screenshots/interface-preview/tree.png) · [查看压缩概览](docs/screenshots/interface-preview/overview.png)
 
 ## 算法与实现
 

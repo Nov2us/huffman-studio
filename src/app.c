@@ -726,6 +726,7 @@ typedef struct {
     int            action;     /* action for the current path      */
     int            phase;      /* 0 opening, 1 writing             */
     int            success;
+    int            current_compressed;
     int            failed;
     int            cancelled;
     wchar_t        first_error[512];
@@ -1076,6 +1077,28 @@ void app_cancel_job(App *app)
 static void app_batch_handle_done(App *app, AppJob *job);
 static void app_batch_free(AppBatch *batch);
 
+/* 保存成功后接管压缩结果，后续另存时可以直接复用归档。 */
+static void app_commit_archive(App *app, AppJob *job)
+{
+    if (job->archive == NULL)
+        return;
+    free(app->archive);
+    app->archive = job->archive;
+    app->archive_size = job->archive_size;
+    job->archive = NULL;
+    app->meta.archive_bytes = app->archive_size;
+    app->meta.payload_bytes = app->tree.bitstream_bytes;
+}
+
+static void app_show_compressed_tree(App *app)
+{
+    if (app->tree_node_count == 0)
+        return;
+    app_tree_reset_camera(app);
+    app_set_tab(app, 1);
+    app->tree_orbit = 1;
+}
+
 /* 后台任务完成的统一收口（UI 线程）。
  *
  * 1) join worker、关掉取消事件，此后 App 不再被 worker 触碰；
@@ -1151,16 +1174,11 @@ void app_job_done(App *app)
             }
         } else if (kind == APP_JOB_COMPRESS) {
             wchar_t packed[64], msg[640];
-            if (job->archive != NULL) {
-                free(app->archive);
-                app->archive = job->archive;
-                app->archive_size = job->archive_size;
-                job->archive = NULL;
-                app->meta.archive_bytes = app->archive_size;
-                app->meta.payload_bytes = app->tree.bitstream_bytes;
-            }
+            app_commit_archive(app, job);
+            app_show_compressed_tree(app);
             app_format_bytes((uint64_t)app->archive_size, packed, 64);
-            swprintf(msg, 640, L"压缩完成 · 已写入 %ls", packed);
+            swprintf(msg, 640, app->tree_orbit ?
+                     L"压缩完成 · %ls · 空格暂停环绕" : L"压缩完成 · 已写入 %ls", packed);
             app_toast(app, msg, 0);
         } else {
             wcsncpy(app->modal_out_path, job->out, 32767);
@@ -1321,6 +1339,8 @@ static void app_batch_finish(App *app, int cancelled)
         swprintf(msg, 640, L"批量完成：%d 个文件全部成功。", success);
     }
 
+    if (!cancelled && !batch->cancelled && batch->current_compressed)
+        app_show_compressed_tree(app);
     app->batch = NULL;
     app_batch_free(batch);
     app->job_busy = 0;
@@ -1405,6 +1425,7 @@ static void app_batch_handle_done(App *app, AppJob *job)
         wchar_t out[32768];
 
         app_commit_document(app, &job->doc, job->path, NULL, 0);
+        batch->current_compressed = 0;
         batch->phase = 1;
         batch_output_path(job->path, batch->action, out, 32768);
 
@@ -1425,6 +1446,10 @@ static void app_batch_handle_done(App *app, AppJob *job)
         return;
     }
 
+    if (job->kind == APP_JOB_COMPRESS) {
+        app_commit_archive(app, job);
+        batch->current_compressed = 1;
+    }
     ++batch->success;
     ++batch->index;
     app_batch_next(app);

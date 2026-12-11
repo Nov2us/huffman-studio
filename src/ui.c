@@ -12,6 +12,7 @@
  *     半径大于短边一半时退化成胶囊形，避免自交路径渲染出错。
  */
 #include "ui.h"
+#include "ui_palette.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -311,7 +312,7 @@ void ui_shadow(GpGraphics *g, RectF r, float radius, int alpha, float dy)
     s.X -= 1.0f;
     s.Width += 2.0f;
     s.Height += 2.0f;
-    ui_fill_round(g, s, radius + 1.0f, ui_rgba(33, 28, 25, alpha));
+    ui_fill_round(g, s, radius + 1.0f, ui_rgba(1, 5, 10, alpha));
 }
 
 /* 标准卡片 = 阴影 + 白底 + 1px 描边，全应用统一走这里，保证圆角与
@@ -319,8 +320,8 @@ void ui_shadow(GpGraphics *g, RectF r, float radius, int alpha, float dy)
 void ui_card(GpGraphics *g, RectF r, float radius)
 {
     ui_shadow(g, r, radius, 8, 3.0f);
-    ui_fill_round(g, r, radius, UI_RGB(254, 254, 254));
-    ui_stroke_round(g, r, radius, UI_RGB(233, 230, 226), 1.0f);
+    ui_fill_round(g, r, radius, C_SURFACE);
+    ui_stroke_round(g, r, radius, C_BORDER, 1.0f);
 }
 
 /* 画一条圆头直线，用于分隔线、树图连线等。 */

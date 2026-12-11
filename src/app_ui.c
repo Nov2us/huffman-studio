@@ -16,29 +16,7 @@
 /* Palette                                                                   */
 /* ------------------------------------------------------------------------- */
 
-#define C_BG          UI_RGB(248, 244, 238)
-#define C_SURFACE     UI_RGB(255, 255, 255)
-#define C_INK         UI_RGB(43, 38, 34)
-#define C_INK_SOFT    UI_RGB(74, 66, 58)
-#define C_MUTED       UI_RGB(122, 111, 100)
-#define C_FAINT       UI_RGB(162, 150, 138)
-#define C_BORDER      UI_RGB(233, 223, 211)
-#define C_BORDER_SOFT UI_RGB(244, 237, 228)
-#define C_PRIMARY     UI_RGB(181, 82, 57)
-#define C_PRIMARY_2   UI_RGB(199, 124, 58)
-#define C_PRIMARY_3   UI_RGB(154, 70, 49)
-#define C_PRIMARY_SOFT UI_RGB(249, 233, 225)
-#define C_CYAN        UI_RGB(224, 164, 88)
-#define C_GREEN       UI_RGB(62, 124, 92)
-#define C_GREEN_SOFT  UI_RGB(234, 242, 236)
-#define C_AMBER       UI_RGB(184, 118, 47)
-#define C_AMBER_SOFT  UI_RGB(251, 241, 226)
-#define C_RED         UI_RGB(176, 74, 56)
-#define C_RED_SOFT    UI_RGB(250, 233, 228)
-#define C_NAVY_TOP    UI_RGB(251, 243, 233)
-#define C_NAVY_BOTTOM UI_RGB(248, 244, 238)
-#define C_NAV_TEXT    UI_RGB(92, 85, 78)
-#define C_NAV_MUTED   UI_RGB(150, 137, 124)
+#include "ui_palette.h"
 #define CARD_RADIUS 16.0f
 
 typedef enum {
@@ -53,10 +31,8 @@ typedef struct {
     float content_w;
     float content_right;
     int   compact;
-    float eyebrow_y;
     float title_y;
     float subtitle_y;
-    float button_y;
     float file_y;
     float file_h;
     float tabs_y;
@@ -87,7 +63,7 @@ static ARGB with_alpha(ARGB color, int alpha)
  * 由 main.c 统一缩放到物理像素。 */
 static void compute_layout(App *app, Layout *l)
 {
-    l->side_w = app->width < 1120 ? 224.0f : 236.0f;
+    l->side_w = app->width < 1120 ? 178.0f : 196.0f;
     l->content_x = l->side_w + (app->width < 1120 ? 22.0f : 28.0f);
     l->content_w = (float)app->width - l->content_x -
                    (app->width < 1120 ? 22.0f : 28.0f);
@@ -95,23 +71,11 @@ static void compute_layout(App *app, Layout *l)
         l->content_w = 600;
     l->content_right = l->content_x + l->content_w;
     l->compact = app->height < 740;
-    if (l->compact) {
-        l->eyebrow_y = 6.0f;
-        l->title_y = 24.0f;
-        l->subtitle_y = 60.0f;
-        l->button_y = 10.0f;
-        l->file_y = 78.0f;
-        l->file_h = 80.0f;
-        l->tabs_h = 36.0f;
-    } else {
-        l->eyebrow_y = 10.0f;
-        l->title_y = 27.0f;
-        l->subtitle_y = 68.0f;
-        l->button_y = 22.0f;
-        l->file_y = 92.0f;
-        l->file_h = 88.0f;
-        l->tabs_h = 38.0f;
-    }
+    l->title_y = l->compact ? 15.0f : 19.0f;
+    l->subtitle_y = l->compact ? 54.0f : 61.0f;
+    l->file_y = l->compact ? 82.0f : 94.0f;
+    l->file_h = l->compact ? 70.0f : 78.0f;
+    l->tabs_h = 38.0f;
     l->tabs_y = l->file_y + l->file_h + 12.0f;
     l->content_y = l->tabs_y + l->tabs_h + 14.0f;
     l->content_bottom = (float)app->height - 20.0f;
@@ -141,8 +105,7 @@ static void draw_pill(UiTheme *t, GpGraphics *g, RectF r, const wchar_t *text,
 }
 
 /* 画主按钮。variant 决定外观：
- * 0 主色实心（陶土红）、1 白底细边、2 浅底无边框；
- * 悬停时整体提亮/加深，按下时轻微下沉，禁用时降低对比度。 */
+ * 主操作用实色，次操作用描边，悬停和按下时保留对比度。 */
 static void draw_button(App *app, GpGraphics *g, RectF r, const wchar_t *text,
                         UiIcon icon, BtnStyle style, int enabled, int id)
 {
@@ -152,35 +115,25 @@ static void draw_button(App *app, GpGraphics *g, RectF r, const wchar_t *text,
     ARGB fg, icon_color;
     GpFont *font = app->ui.f13b;
 
-    if (hover)
-        r.Y -= 1.0f;
+    RectF hit = r;
     if (pressed)
         r.Y += 1.0f;
 
     if (!enabled) {
-        ui_fill_round(g, r, 10.0f, UI_RGB(246, 245, 244));
-        ui_stroke_round(g, r, 10.0f, UI_RGB(231, 227, 223), 1.0f);
-        fg = UI_RGB(176, 170, 163);
-        icon_color = fg;
+        ui_fill_round(g, r, 9.0f, C_RECESSED);
+        ui_stroke_round(g, r, 9.0f, C_BORDER_SOFT, 1.0f);
+        fg = icon_color = C_FAINT;
     } else if (style == BTN_PRIMARY) {
-        ui_shadow(g, r, 10.0f, pressed ? 18 : 34, 3.0f);
-        ui_fill_gradient(g, r, 10.0f,
-                         pressed ? C_PRIMARY_3 : (hover ? UI_RGB(193, 102, 68)
-                                                       : UI_RGB(176, 96, 72)),
-                         pressed ? UI_RGB(150, 66, 46) : C_PRIMARY, 0);
-        fg = UI_RGB(255, 255, 255);
-        icon_color = fg;
-    } else if (style == BTN_SECONDARY) {
-        ui_fill_round(g, r, 10.0f, hover ? UI_RGB(252, 251, 251) : C_SURFACE);
-        ui_stroke_round(g, r, 10.0f,
-                        hover ? UI_RGB(216, 212, 207) : C_BORDER, 1.0f);
-        fg = UI_RGB(57, 50, 45);
-        icon_color = UI_RGB(121, 115, 109);
+        ui_fill_gradient(g, r, 9.0f,
+                         hover ? C_PRIMARY_2 : C_PRIMARY,
+                         pressed ? C_PRIMARY_3 : C_PRIMARY, 1);
+        fg = icon_color = C_ON_ACCENT;
     } else {
-        ui_fill_round(g, r, 10.0f, hover ? UI_RGB(246, 246, 245)
-                                          : ui_rgba(214, 163, 98, 255));
-        fg = UI_RGB(92, 87, 82);
-        icon_color = UI_RGB(127, 121, 116);
+        ui_fill_round(g, r, 9.0f, hover ? C_HOVER : C_ELEVATED);
+        if (style == BTN_SECONDARY)
+            ui_stroke_round(g, r, 9.0f, hover ? C_PRIMARY_3 : C_BORDER, 1.0f);
+        fg = C_INK;
+        icon_color = hover ? C_PRIMARY : C_INK_SOFT;
     }
 
     tw = ui_text_width(&app->ui, g, text, font);
@@ -195,7 +148,7 @@ static void draw_button(App *app, GpGraphics *g, RectF r, const wchar_t *text,
             ui_rect(content_x + 24.0f, r.Y, tw + 3.0f, r.Height),
             font, fg, UI_ALIGN_LEFT);
     if (enabled && id != HIT_NONE)
-        app_hit_add(app, id, r);
+        app_hit_add(app, id, hit);
 }
 
 /* 方形图标按钮（树页的 −/+/适应 和表格页的复制），同样带悬停/按下/禁用态。 */
@@ -206,25 +159,13 @@ static void draw_icon_button(App *app, GpGraphics *g, RectF r, UiIcon icon,
     int pressed = app->pressed == id;
     if (hover)
         ui_fill_round(g, r, 8.0f,
-                      danger ? C_RED_SOFT : UI_RGB(247, 247, 246));
+                      danger ? C_RED_SOFT : C_HOVER);
     ui_icon(&app->ui, g, icon,
             ui_rect(r.X + (r.Width - 16.0f) * 0.5f,
                     r.Y + (r.Height - 16.0f) * 0.5f + (pressed ? 1.0f : 0.0f),
                     16.0f, 16.0f),
-            hover ? (danger ? C_RED : C_INK_SOFT) : UI_RGB(146, 140, 133),
+            hover ? (danger ? C_RED : C_INK_SOFT) : C_MUTED,
             1.6f);
-    app_hit_add(app, id, r);
-}
-
-/* 纯文字按钮（返回工作台、完成等），只画文字与很小的底色反馈。 */
-static void draw_text_button(App *app, GpGraphics *g, RectF r,
-                             const wchar_t *text, int id)
-{
-    int hover = app->hover == id;
-    if (hover)
-        ui_fill_round(g, r, 8.0f, UI_RGB(247, 247, 246));
-    ui_text(&app->ui, g, text, r, app->ui.f10b,
-            hover ? C_INK_SOFT : UI_RGB(110, 104, 98), UI_ALIGN_CENTER);
     app_hit_add(app, id, r);
 }
 
@@ -239,13 +180,12 @@ static void draw_nav_item(App *app, GpGraphics *g, RectF r, UiIcon icon,
 {
     int hover = app->hover == id;
     if (active) {
-        ui_shadow(g, r, 10.0f, 26, 4.0f);
-        ui_fill_round(g, r, 10.0f, UI_RGB(255, 254, 251));
-        ui_stroke_round(g, r, 10.0f, UI_RGB(238, 230, 219), 1.0f);
-        ui_fill_round(g, ui_rect(r.X, r.Y + 12.0f, 3.0f, r.Height - 24.0f),
-                      1.5f, C_PRIMARY);
+        ui_fill_round(g, r, 8.0f, C_PRIMARY_SOFT);
+        ui_stroke_round(g, r, 8.0f, C_BORDER, 1.0f);
+        ui_fill_round(g, ui_rect(r.X + 4.0f, r.Y + 11.0f, 2.0f, r.Height - 22.0f),
+                      1.0f, C_PRIMARY);
     } else if (hover) {
-        ui_fill_round(g, r, 10.0f, ui_rgba(255, 253, 249, 190));
+        ui_fill_round(g, r, 8.0f, C_HOVER);
     }
     ui_icon(&app->ui, g, icon,
             ui_rect(r.X + 16.0f, r.Y + (r.Height - 16.0f) * 0.5f, 16.0f, 16.0f),
@@ -263,72 +203,47 @@ static void draw_nav_item(App *app, GpGraphics *g, RectF r, UiIcon icon,
 static void draw_sidebar(App *app, GpGraphics *g, const Layout *l)
 {
     RectF side = ui_rect(0, 0, l->side_w, (float)app->height);
-    RectF logo, bottom_card;
-    float nav_x = 12.0f;
-    float nav_w = l->side_w - 24.0f;
-    wchar_t version[96];
+    RectF logo = ui_rect(18, 23, 40, 40);
+    float nav_w = side.Width - 26.0f;
+    wchar_t cap[48], limit[40];
 
     app->r_sidebar = side;
-    GdipSetClipRect(g, 0, 0, side.Width, side.Height, CombineModeReplace);
     ui_fill_gradient(g, side, 0, C_NAVY_TOP, C_NAVY_BOTTOM, 0);
-    ui_circle(g, side.Width * 0.15f, (float)app->height - 40.0f, 120.0f,
-              ui_rgba(199, 124, 58, 9));
-    ui_circle_stroke(g, side.Width * 0.45f, (float)app->height - 10.0f, 150.0f,
-                     ui_rgba(199, 124, 58, 26), 1.2f);
-    ui_circle_stroke(g, side.Width * 0.45f, (float)app->height - 10.0f, 112.0f,
-                     ui_rgba(224, 164, 88, 18), 1.0f);
-    ui_line(g, side.Width - 0.5f, 0.0f, side.Width - 0.5f,
-            (float)app->height, ui_rgba(120, 100, 80, 34), 1.0f);
-    GdipResetClip(g);
+    ui_line(g, side.Width - 0.5f, 0, side.Width - 0.5f, side.Height, C_BORDER_SOFT, 1);
 
-    logo = ui_rect(20.0f, 20.0f, 40.0f, 40.0f);
-    ui_shadow(g, logo, 12.0f, 55, 4.0f);
-    ui_fill_gradient(g, logo, 12.0f, UI_RGB(191, 92, 62), UI_RGB(163, 71, 50), 1);
-    ui_icon(&app->ui, g, ICON_TREE, ui_rect(30.0f, 30.0f, 20.0f, 20.0f),
-            UI_RGB(255, 255, 255), 1.7f);
-    ui_text(&app->ui, g, L"Huffman", ui_rect(70.0f, 23.0f, 140.0f, 22.0f),
+    ui_fill_gradient(g, logo, 10, UI_RGB(31, 78, 85), C_PRIMARY_SOFT, 1);
+    ui_stroke_round(g, logo, 10, with_alpha(C_PRIMARY, 132), 1);
+    ui_icon(&app->ui, g, ICON_TREE, ui_rect(28, 33, 20, 20), C_PRIMARY, 1.9f);
+    ui_text(&app->ui, g, L"Huffman", ui_rect(67, 22, side.Width - 72, 23),
             app->ui.f15b, C_INK, UI_ALIGN_LEFT);
-    ui_text(&app->ui, g, L"STUDIO", ui_rect(71.0f, 44.0f, 140.0f, 14.0f),
-            app->ui.f9b, C_FAINT, UI_ALIGN_LEFT);
-    ui_line(g, 20.0f, 82.0f, l->side_w - 20.0f, 82.0f,
-            ui_rgba(70, 55, 45, 22), 1.0f);
+    ui_text(&app->ui, g, L"STUDIO", ui_rect(68, 44, side.Width - 74, 15),
+            app->ui.mono10, C_MUTED, UI_ALIGN_LEFT);
+    ui_line(g, 18, 85, side.Width - 18, 85, C_BORDER_SOFT, 1);
 
-    ui_text(&app->ui, g, L"导航", ui_rect(20.0f, 100.0f, 120.0f, 14.0f),
-            app->ui.f9b, C_NAV_MUTED, UI_ALIGN_LEFT);
-    draw_nav_item(app, g, ui_rect(nav_x, 120.0f, nav_w, 42.0f), ICON_CHART,
+    draw_nav_item(app, g, ui_rect(13, 104, nav_w, 42), ICON_CHART,
                   L"压缩工作台", 1, HIT_NAV_WORKBENCH);
-    draw_nav_item(app, g, ui_rect(nav_x, 166.0f, nav_w, 42.0f), ICON_INFO,
+    draw_nav_item(app, g, ui_rect(13, 152, nav_w, 39), ICON_OPEN,
+                  L"打开文件", 0, HIT_OPEN);
+    draw_nav_item(app, g, ui_rect(13, 197, nav_w, 39), ICON_INFO,
                   L"关于软件", 0, HIT_NAV_ABOUT);
 
-    bottom_card = ui_rect(12.0f, (float)app->height - 126.0f,
-                          l->side_w - 24.0f, 78.0f);
-    ui_fill_round(g, bottom_card, 12.0f, UI_RGB(255, 253, 249));
-    ui_stroke_round(g, bottom_card, 12.0f, UI_RGB(238, 230, 219), 1.0f);
-    ui_circle(g, bottom_card.X + 22.0f, bottom_card.Y + 23.0f, 11.0f,
-              C_GREEN_SOFT);
-    ui_icon(&app->ui, g, ICON_SHIELD,
-            ui_rect(bottom_card.X + 15.0f, bottom_card.Y + 16.0f, 14.0f, 14.0f),
-            C_GREEN, 1.5f);
-    ui_text(&app->ui, g, L"本地处理",
-            ui_rect(bottom_card.X + 40.0f, bottom_card.Y + 13.0f,
-                    bottom_card.Width - 48.0f, 18.0f),
-            app->ui.f10b, C_INK_SOFT, UI_ALIGN_LEFT);
-    ui_text_wrap(&app->ui, g, L"文件不会离开这台电脑",
-                 ui_rect(bottom_card.X + 14.0f, bottom_card.Y + 36.0f,
-                         bottom_card.Width - 26.0f, 30.0f),
-                 app->ui.f9b, C_MUTED, 0);
+    app_format_bytes(app->max_bytes, limit, 40);
+    swprintf(cap, 48, L"单文件上限 %ls", limit);
+    ui_line(g, 18, side.Height - 78, side.Width - 18, side.Height - 78,
+            C_BORDER_SOFT, 1);
+    ui_text(&app->ui, g, cap, ui_rect(18, side.Height - 65, side.Width - 34, 22),
+            app->ui.f10, C_MUTED, UI_ALIGN_LEFT);
+    ui_text(&app->ui, g, L"Huffman Studio  v2.1",
+            ui_rect(18, side.Height - 38, side.Width - 34, 18),
+            app->ui.mono10, C_FAINT, UI_ALIGN_LEFT);
 
-    swprintf(version, 96, L"v2.1  ·  LOCAL-FIRST");
-    ui_text(&app->ui, g, version,
-            ui_rect(16.0f, (float)app->height - 30.0f, l->side_w - 32.0f, 16.0f),
-            app->ui.f9b, C_FAINT, UI_ALIGN_LEFT);
 }
 
 /* ------------------------------------------------------------------------- */
 /* Header                                                                    */
 /* ------------------------------------------------------------------------- */
 
-/* 画顶部标题区：小号 eyebrow（HUFFMAN STUDIO）、大标题、说明文字，
+/* 画顶部标题区：标题与文件分析摘要，
  * 右上角是“本地处理 · 无上传”状态胶囊。
  * 文件卡出现后说明文字会换成统计摘要（符号数、平均码长）。 */
 static void draw_header(App *app, GpGraphics *g, const Layout *l)
@@ -337,43 +252,28 @@ static void draw_header(App *app, GpGraphics *g, const Layout *l)
     float max_text_w;
     RectF status;
 
-    ui_line(g, l->content_x, l->eyebrow_y + 7.0f, l->content_x + 14.0f,
-            l->eyebrow_y + 7.0f, C_PRIMARY, 2.0f);
-    ui_text(&app->ui, g, L"HUFFMAN STUDIO",
-            ui_rect(l->content_x + 22.0f, l->eyebrow_y, 240.0f, 14.0f),
-            app->ui.f9b, UI_RGB(152, 146, 140), UI_ALIGN_LEFT);
-    ui_text(&app->ui, g, L"压缩工作台",
-            ui_rect(l->content_x, l->title_y, 280.0f, 40.0f),
+    ui_text(&app->ui, g, app->workbench ? L"压缩工作台" : L"文件分析",
+            ui_rect(l->content_x, l->title_y, 288, 40),
             app->ui.f27b, C_INK, UI_ALIGN_LEFT);
-
-    if (app->workbench) {
-        wcsncpy(info, L"选择压缩或解压任务，或将文件拖入对应区域。", 191);
-    } else if (app->tree_valid) {
-        swprintf(info, 192, L"%d 种符号 · 平均码长 %.2f bit · 全程无损",
+    if (app->workbench)
+        wcscpy(info, L"压缩、还原并查看文件的编码结构。");
+    else
+        swprintf(info, 192, L"%d 种字节 · 平均码长 %.2f bit / 字节",
                  app->tree.used_count, (double)app->tree.avg_code_len);
-    } else {
-        wcsncpy(info, L"为文件生成可逐字节无损还原的 .huf 归档。", 191);
-    }
-    max_text_w = l->content_right - l->content_x -
-                 ((app->workbench || !app->tree_valid) ? 305.0f : 250.0f);
-    if (max_text_w < 200.0f)
-        max_text_w = 200.0f;
+    max_text_w = l->content_w - 185;
     ui_text(&app->ui, g, info,
-            ui_rect(l->content_x, l->subtitle_y, max_text_w, 18.0f),
+            ui_rect(l->content_x, l->subtitle_y, max_text_w, 18),
             app->ui.f11, C_MUTED, UI_ALIGN_LEFT);
 
-    status = ui_rect(l->content_right - 184.0f,
-                     l->title_y + (l->compact ? 2.0f : 8.0f), 184.0f, 30.0f);
-    if (app->workbench || !app->tree_valid)
-        draw_text_button(app, g, ui_rect(status.X - 111.0f, status.Y, 100.0f, 30.0f),
-                         L"体验示例", HIT_SAMPLE);
-    ui_fill_round(g, status, 15.0f, C_GREEN_SOFT);
-    ui_stroke_round(g, status, 15.0f, with_alpha(C_GREEN, 40), 1.0f);
-    ui_circle(g, status.X + 16.0f, status.Y + 15.0f, 4.0f, C_GREEN);
-    ui_text(&app->ui, g, L"本地处理 · 无上传",
-            ui_rect(status.X + 28.0f, status.Y, status.Width - 36.0f,
-                    status.Height),
-            app->ui.f10b, UI_RGB(45, 118, 86), UI_ALIGN_LEFT);
+    status = ui_rect(l->content_right - 156, l->title_y + 7, 156, 30);
+    ui_fill_round(g, status, 8, C_GREEN_SOFT);
+    ui_stroke_round(g, status, 8, with_alpha(C_GREEN, 72), 1);
+    ui_icon(&app->ui, g, ICON_SHIELD, ui_rect(status.X + 10, status.Y + 7, 16, 16),
+            C_GREEN, 1.5f);
+    ui_text(&app->ui, g, L"仅本机处理",
+            ui_rect(status.X + 33, status.Y, status.Width - 43, status.Height),
+            app->ui.f10b, C_GREEN, UI_ALIGN_LEFT);
+
 }
 
 /* ------------------------------------------------------------------------- */
@@ -389,6 +289,7 @@ static void draw_file_card(App *app, GpGraphics *g, const Layout *l)
     RectF icon_box, close_box, folder_box, name_r, path_r;
     float text_x, stats_x, name_max, name_w;
     wchar_t badge[32];
+    const wchar_t *location;
     ARGB tint, icon_color, badge_bg, badge_fg;
     int show_badge = 0;
 
@@ -408,7 +309,7 @@ static void draw_file_card(App *app, GpGraphics *g, const Layout *l)
         icon_color = C_PRIMARY;
         wcsncpy(badge, L"原始文件", 31);
         badge_bg = C_GREEN_SOFT;
-        badge_fg = UI_RGB(45, 118, 86);
+        badge_fg = C_GREEN;
     }
     ui_fill_round(g, icon_box, 14.0f, tint);
     ui_icon(&app->ui, g, app->is_archive ? ICON_ARCHIVE : ICON_FILE,
@@ -419,9 +320,9 @@ static void draw_file_card(App *app, GpGraphics *g, const Layout *l)
     close_box = ui_rect(card.X + card.Width - 42.0f, card.Y + 10.0f, 28.0f, 28.0f);
     folder_box = ui_rect(card.X + card.Width - 42.0f,
                          card.Y + card.Height - 38.0f, 28.0f, 28.0f);
-    stats_x = close_box.X - 222.0f;
+    stats_x = close_box.X - 248.0f;
     if (card.Width < 720.0f)
-        stats_x += 108.0f;
+        stats_x += 134.0f;
 
     name_max = stats_x - 16.0f - text_x;
     if (name_max < 120.0f)
@@ -439,43 +340,34 @@ static void draw_file_card(App *app, GpGraphics *g, const Layout *l)
                   badge, app->ui.f9b, badge_bg, badge_fg);
     }
 
-    if (app->is_demo)
-        wcsncpy(badge, L"内置演示数据 · 可随时重新载入", 31);
-    else
-        wcsncpy(badge, app->path, 31);
+    location = app->is_demo ? L"内置演示数据 · 可随时重新载入" : app->path;
     path_r = ui_rect(text_x, card.Y + card.Height - 31.0f,
                      stats_x - 14.0f - text_x, 17.0f);
-    ui_text(&app->ui, g, badge, path_r, app->ui.f10, C_MUTED, UI_ALIGN_LEFT);
+    ui_text(&app->ui, g, location, path_r, app->ui.f10, C_MUTED, UI_ALIGN_LEFT);
 
     /* right-hand statistics */
     if (stats_x > text_x) {
-        wchar_t label[32], modified[64], size_value[64];
-        float col_w = card.Width < 720.0f ? 190.0f : 104.0f;
+        wchar_t label[32];
         RectF div = ui_rect(stats_x - 16.0f, card.Y + 18.0f, 1.0f,
                             card.Height - 36.0f);
         ui_line(g, div.X, div.Y, div.X, div.Y + div.Height,
-                UI_RGB(246, 245, 244), 1.0f);
+                C_BORDER_SOFT, 1.0f);
         wcsncpy(label, app->is_archive ? L"归档大小" : L"文件大小", 31);
         ui_text(&app->ui, g, label,
                 ui_rect(stats_x, card.Y + 17.0f, 96.0f, 14.0f),
                 app->ui.f9b, C_FAINT, UI_ALIGN_LEFT);
-        wcsncpy(size_value, app->size_text, 63);
-        ui_text(&app->ui, g, size_value,
+        ui_text(&app->ui, g, app->size_text,
                 ui_rect(stats_x, card.Y + 34.0f, 100.0f, 22.0f),
                 app->ui.f13b, C_INK_SOFT, UI_ALIGN_LEFT);
 
         if (card.Width >= 720.0f) {
-            wchar_t mt[64];
-            wcsncpy(mt, app->modified_text[0] ? app->modified_text : L"—", 63);
             ui_text(&app->ui, g, L"修改时间",
                     ui_rect(stats_x + 112.0f, card.Y + 17.0f, 100.0f, 14.0f),
                     app->ui.f9b, C_FAINT, UI_ALIGN_LEFT);
-            ui_text(&app->ui, g, mt,
-                    ui_rect(stats_x + 112.0f, card.Y + 34.0f, 100.0f, 22.0f),
-                    app->ui.f11, C_INK_SOFT, UI_ALIGN_LEFT);
-            (void)modified;
+            ui_text(&app->ui, g, app->modified_text[0] ? app->modified_text : L"—",
+                    ui_rect(stats_x + 112.0f, card.Y + 34.0f, 127.0f, 22.0f),
+                    app->ui.f10, C_INK_SOFT, UI_ALIGN_LEFT);
         }
-        (void)col_w;
     }
 
     draw_icon_button(app, g, close_box, ICON_CLOSE, HIT_CLOSE_FILE, 1);
@@ -498,11 +390,11 @@ static void draw_tabs(App *app, GpGraphics *g, const Layout *l)
     int i;
 
     app->r_tabs = track;
-    ui_fill_round(g, track, 11.0f, UI_RGB(233, 230, 226));
+    ui_fill_round(g, track, 11.0f, C_RECESSED);
     indicator = ui_rect(track.X + 3.0f + app->tab_pos * cell_w,
                         track.Y + 3.0f, cell_w, track.Height - 6.0f);
-    ui_shadow(g, indicator, 8.0f, 18, 2.0f);
-    ui_fill_round(g, indicator, 8.0f, C_SURFACE);
+    ui_stroke_round(g, track, 11.0f, C_BORDER_SOFT, 1.0f);
+    ui_fill_round(g, indicator, 8.0f, C_PRIMARY_SOFT);
 
     for (i = 0; i < 3; ++i) {
         RectF cell = ui_rect(track.X + 3.0f + (float)i * cell_w, track.Y,
@@ -511,7 +403,7 @@ static void draw_tabs(App *app, GpGraphics *g, const Layout *l)
         float tw = ui_text_width(&app->ui, g, labels[i], app->ui.f12);
         float total = 15.0f + 6.0f + tw;
         float tx = cell.X + (cell.Width - total) * 0.5f;
-        ARGB fg = active ? C_PRIMARY_3 : UI_RGB(126, 120, 115);
+        ARGB fg = active ? C_PRIMARY_3 : C_MUTED;
         ui_icon(&app->ui, g, icons[i],
                 ui_rect(tx, cell.Y + (cell.Height - 15.0f) * 0.5f, 15.0f, 15.0f),
                 fg, 1.6f);
@@ -521,7 +413,7 @@ static void draw_tabs(App *app, GpGraphics *g, const Layout *l)
         app_hit_add(app, HIT_TAB_OVERVIEW + i, cell);
     }
 
-    if (l->content_w > 620.0f) {
+    if (l->content_w >= 500.0f) {
         RectF action = ui_rect(l->content_right - 152.0f, track.Y, 152.0f,
                                track.Height);
         if (app->is_archive)
@@ -537,166 +429,129 @@ static void draw_tabs(App *app, GpGraphics *g, const Layout *l)
 /* Workbench: two explicit drop tasks                                        */
 /* ------------------------------------------------------------------------- */
 
-/* 任务卡里的步骤行：圆形序号 + 说明文字。 */
-static void draw_task_step(App *app, GpGraphics *g, float x, float y,
-                           float width, int number, const wchar_t *text,
-                           ARGB accent)
+static void draw_demo_flow(App *app, GpGraphics *g, float x, float y)
 {
-    wchar_t num[8];
-    RectF dot = ui_rect(x, y, 22.0f, 22.0f);
-    swprintf(num, 8, L"%d", number);
-    ui_circle(g, dot.X + 11.0f, dot.Y + 11.0f, 11.0f, with_alpha(accent, 18));
-    ui_circle_stroke(g, dot.X + 11.0f, dot.Y + 11.0f, 10.5f,
-                     with_alpha(accent, 90), 1.0f);
-    ui_text(&app->ui, g, num, dot, app->ui.f9b, accent, UI_ALIGN_CENTER);
-    ui_text(&app->ui, g, text,
-            ui_rect(x + 32.0f, y - 1.0f, width - 32.0f, 24.0f),
-            app->ui.f10b, C_INK_SOFT, UI_ALIGN_LEFT);
+    static const UiIcon icons[] = {ICON_FILE, ICON_TREE, ICON_ARCHIVE};
+    for (int i = 0; i < 3; ++i) {
+        float at = x + 56.0f * i;
+        ARGB accent = i == 2 ? C_VIOLET : C_PRIMARY;
+        RectF tile = ui_rect(at - 17, y - 17, 34, 34);
+        if (i < 2) {
+            ui_line(g, at + 18, y, at + 38, y, C_BORDER, 1.0f);
+            ui_circle(g, at + 28, y, 1.6f, C_FAINT);
+        }
+        ui_fill_round(g, tile, 7, i == 2 ? C_VIOLET_SOFT : C_PRIMARY_SOFT);
+        ui_stroke_round(g, tile, 7, with_alpha(accent, 90), 1);
+        ui_icon(&app->ui, g, icons[i], ui_rect(at - 9, y - 9, 18, 18), accent, 1.5f);
+    }
 }
 
-/* 工作台左右两张大卡：压缩 / 解压。
- * 内容依次是编号与英文名、渐变色图标、标题、说明、分隔线、3 条步骤、
- * 虚线拖放区、主按钮和底部提示；拖放区登记 HIT_DROP_ZONE，按钮登记 HIT_PICK。 */
+/* Static guide marks inside the drag target. Reuse one brush for the field. */
+static void draw_drop_pattern(GpGraphics *g, RectF r, ARGB accent)
+{
+    GpSolidFill *brush = NULL;
+    float cx = r.X + r.Width * 0.5f, cy = r.Y + r.Height * 0.5f;
+    if (r.Width < 180 || r.Height < 92 ||
+        GdipCreateSolidFill(with_alpha(accent, 44), &brush) != Ok)
+        return;
+    for (float x = r.X + 17; x < r.X + r.Width - 13; x += 22) {
+        for (float y = r.Y + 17; y < r.Y + r.Height - 13; y += 22) {
+            if (fabsf(x - cx) > 95 || fabsf(y - cy) > 53)
+                GdipFillEllipse(g, (GpBrush *)brush, x, y, 1.45f, 1.45f);
+        }
+    }
+    GdipDeleteBrush((GpBrush *)brush);
+}
+
 static void draw_task_card(App *app, GpGraphics *g, RectF card, int decompress)
 {
     int drop_hit = decompress ? HIT_DROP_DECOMPRESS : HIT_DROP_COMPRESS;
     int open_hit = decompress ? HIT_OPEN_DECOMPRESS : HIT_OPEN_COMPRESS;
     int hover = app->hover == drop_hit || app->hover == open_hit;
-    int pressed = app->pressed == drop_hit || app->pressed == open_hit;
-    ARGB accent = decompress ? UI_RGB(170, 104, 43) : C_PRIMARY;
-    RectF icon_box, btn;
-    wchar_t code[24];
-    const wchar_t *title = decompress ? L"解压归档" : L"压缩文件";
-    const wchar_t *subtitle =
-        decompress ? L"还原 .huf 文件，校验 CRC32 后保存原始数据。"
-                   : L"将文件压成 .huf 归档，可预览实际节省的空间。";
-    const wchar_t *cta = decompress ? L"选择归档" : L"选择文件";
-
+    ARGB accent = decompress ? C_VIOLET : C_PRIMARY;
+    ARGB tint = decompress ? C_VIOLET_SOFT : C_PRIMARY_SOFT;
+    RectF icon = ui_rect(card.X + 24, card.Y + 22, 48, 48);
+    RectF action = ui_rect(card.X + 24, card.Y + card.Height - 66, 158, 42);
+    RectF drop = ui_rect(card.X + 24, card.Y + 110, card.Width - 48,
+                         action.Y - card.Y - 129);
+    float cx = drop.X + drop.Width * 0.5f, cy = drop.Y + drop.Height * 0.5f;
     app->r_drop_compress = decompress ? app->r_drop_compress : card;
     app->r_drop_decompress = decompress ? card : app->r_drop_decompress;
 
-    ui_shadow(g, card, 18.0f, hover ? 52 : 34, hover ? 10.0f : 7.0f);
-    ui_fill_round(g, card, 18.0f,
-                  hover ? (decompress ? UI_RGB(254, 254, 254) : UI_RGB(254, 254, 254))
-                        : C_SURFACE);
-    ui_stroke_round(g, card, 18.0f,
-                    hover ? with_alpha(accent, 150) : UI_RGB(233, 229, 225),
-                    hover ? 1.5f : 1.0f);
-    if (pressed)
-        ui_fill_round(g, card, 18.0f, ui_rgba(172, 87, 66, 6));
-
-    swprintf(code, 24, L"%02d / %ls", decompress ? 2 : 1,
-             decompress ? L"UNPACK" : L"COMPRESS");
-    ui_text(&app->ui, g, code,
-            ui_rect(card.X + 24.0f, card.Y + 22.0f, 180.0f, 16.0f),
-            app->ui.mono10, accent, UI_ALIGN_LEFT);
-
-    icon_box = ui_rect(card.X + 24.0f, card.Y + 54.0f, 56.0f, 56.0f);
-    ui_fill_gradient(g, icon_box, 16.0f,
-                     decompress ? UI_RGB(214, 163, 98) : UI_RGB(203, 128, 92),
-                     decompress ? UI_RGB(170, 104, 43) : C_PRIMARY_3, 1);
+    ui_fill_gradient(g, card, 15, C_SURFACE, C_RECESSED, 1);
+    ui_stroke_round(g, card, 15, hover ? with_alpha(accent, 170) : C_BORDER, 1);
+    ui_fill_round(g, icon, 11, tint);
+    ui_stroke_round(g, icon, 11, with_alpha(accent, 82), 1);
     ui_icon(&app->ui, g, decompress ? ICON_EXPAND : ICON_COMPRESS,
-            ui_rect(icon_box.X + 15.0f, icon_box.Y + 15.0f, 26.0f, 26.0f),
-            UI_RGB(255, 255, 255), 1.8f);
-
-    ui_text(&app->ui, g, title,
-            ui_rect(card.X + 24.0f, card.Y + 126.0f, card.Width - 48.0f, 34.0f),
+            ui_rect(icon.X + 12, icon.Y + 12, 24, 24), accent, 1.85f);
+    ui_text(&app->ui, g, decompress ? L"解压归档" : L"压缩文件",
+            ui_rect(icon.X + 62, card.Y + 23, card.Width - 108, 44),
             app->ui.f24b, C_INK, UI_ALIGN_LEFT);
-    ui_text_wrap(&app->ui, g, subtitle,
-                 ui_rect(card.X + 24.0f, card.Y + 166.0f,
-                         card.Width - 48.0f, 48.0f),
-                 app->ui.f11, C_MUTED, 0);
+    ui_text(&app->ui, g, decompress ? L"校验 CRC32 后还原原始数据。"
+                                    : L"分析编码，预览大小，保存为 .huf 归档。",
+            ui_rect(card.X + 24, card.Y + 80, card.Width - 48, 21),
+            app->ui.f11, C_MUTED, UI_ALIGN_LEFT);
 
-    ui_line(g, card.X + 24.0f, card.Y + 232.0f,
-            card.X + card.Width - 24.0f, card.Y + 232.0f,
-            UI_RGB(247, 246, 245), 1.0f);
-    draw_task_step(app, g, card.X + 24.0f, card.Y + 250.0f,
-                   card.Width - 48.0f, 1,
-                   decompress ? L"拖入或选择 .huf 归档" : L"拖入或选择任意文件",
-                   accent);
-    draw_task_step(app, g, card.X + 24.0f, card.Y + 286.0f,
-                   card.Width - 48.0f, 2,
-                   decompress ? L"校验格式、补位与 CRC32" : L"实时预览哈夫曼树与编码",
-                   accent);
-    draw_task_step(app, g, card.X + 24.0f, card.Y + 322.0f,
-                   card.Width - 48.0f, 3,
-                   decompress ? L"还原并保存原始文件" : L"保存 .huf 并对比压缩效果",
-                   accent);
-
-    {
-        float cta_y = card.Y + card.Height - 112.0f;
-        float drop_top = card.Y + 350.0f;
-        float drop_h = cta_y - drop_top - 14.0f;
-        if (drop_h > 40.0f) {
-            RectF drop = ui_rect(card.X + 24.0f, drop_top,
-                                 card.Width - 48.0f, drop_h);
-            float cy = drop.Y + drop.Height * 0.5f;
-            int compact_drop = drop_h < 86.0f;
-            ui_fill_round(g, drop, 12.0f, with_alpha(accent, 7));
-            ui_stroke_round_dashed(g, drop, 12.0f, with_alpha(accent, 170),
-                                   1.4f);
-            if (compact_drop) {
-                ui_icon(&app->ui, g, ICON_FOLDER,
-                        ui_rect(drop.X + 16.0f, cy - 9.0f, 18.0f, 18.0f),
-                        with_alpha(accent, 215), 1.6f);
-                ui_text(&app->ui, g,
-                        decompress ? L"拖入 .huf，松开即解压"
-                                   : L"拖入文件，松开即压缩",
-                        ui_rect(drop.X + 42.0f, cy - 9.0f,
-                                drop.Width - 56.0f, 18.0f),
-                        app->ui.f10b, C_INK_SOFT, UI_ALIGN_LEFT);
-            } else {
-                ui_icon(&app->ui, g, ICON_FOLDER,
-                        ui_rect(drop.X + (drop.Width - 22.0f) * 0.5f,
-                                cy - 42.0f, 22.0f, 22.0f),
-                        with_alpha(accent, 215), 1.6f);
-                ui_text(&app->ui, g,
-                        decompress ? L"拖入 .huf 归档，松开即解压"
-                                   : L"拖入文件，松开即压缩",
-                        ui_rect(drop.X, cy - 10.0f, drop.Width, 20.0f),
-                        app->ui.f10b, C_INK_SOFT, UI_ALIGN_CENTER);
-                ui_text(&app->ui, g,
-                        decompress ? L"完整校验后再写入磁盘"
-                                   : L"任意格式 · 最大 256 MB",
-                        ui_rect(drop.X, cy + 12.0f, drop.Width, 16.0f),
-                        app->ui.f9b, C_FAINT, UI_ALIGN_CENTER);
-            }
+    if (drop.Height >= 60) {
+        ui_fill_gradient(g, drop, 11, hover ? tint : C_RECESSED,
+                         decompress ? UI_RGB(19, 22, 42) : UI_RGB(13, 29, 42), 1);
+        draw_drop_pattern(g, drop, accent);
+        ui_stroke_round_dashed(g, drop, 11, with_alpha(accent, hover ? 211 : 100), 1.05f);
+        if (drop.Height > 99) {
+            ui_fill_round(g, ui_rect(cx - 20, cy - 43, 40, 38), 8, tint);
+            ui_icon(&app->ui, g, decompress ? ICON_ARCHIVE : ICON_FILE,
+                    ui_rect(cx - 9, cy - 33, 18, 18), accent, 1.65f);
         }
-        btn = ui_rect(card.X + (card.Width - 164.0f) * 0.5f, cta_y, 164.0f,
-                      42.0f);
+        ui_text(&app->ui, g, decompress ? L"拖入 .huf 归档" : L"拖入要压缩的文件",
+                ui_rect(drop.X + 6, cy + (drop.Height > 99 ? 4 : -11),
+                        drop.Width - 12, 24), app->ui.f13b, C_INK_SOFT, UI_ALIGN_CENTER);
+        if (drop.Height > 116)
+            ui_text(&app->ui, g, L"支持同时拖入多个文件",
+                    ui_rect(drop.X + 5, cy + 29, drop.Width - 10, 19),
+                    app->ui.f10, C_MUTED, UI_ALIGN_CENTER);
     }
-    /* The whole card is one large drop/open target; the CTA is added after it
-     * so the button wins hit-testing and gets its own hover state. */
+
     app_hit_add(app, drop_hit, card);
-    draw_button(app, g, btn, cta, decompress ? ICON_ARCHIVE : ICON_FOLDER,
-                BTN_PRIMARY, 1, open_hit);
-    ui_text(&app->ui, g, L"或将文件拖入此卡片",
-            ui_rect(card.X + 20.0f, card.Y + card.Height - 66.0f,
-                    card.Width - 40.0f, 18.0f),
-            app->ui.f10, C_FAINT, UI_ALIGN_CENTER);
-    ui_text(&app->ui, g,
-            decompress ? L".huf · 完整校验 · 只在本机处理"
-                       : L"任意格式 · 单文件 ≤ 256 MB · 只在本机处理",
-            ui_rect(card.X + 20.0f, card.Y + card.Height - 42.0f,
-                    card.Width - 40.0f, 16.0f),
-            app->ui.f9b, C_FAINT, UI_ALIGN_CENTER);
+    draw_button(app, g, action, decompress ? L"选择归档" : L"选择文件",
+                decompress ? ICON_ARCHIVE : ICON_FOLDER,
+                decompress ? BTN_SECONDARY : BTN_PRIMARY, 1, open_hit);
+    if (card.Width > 354)
+        ui_text(&app->ui, g, decompress ? L"CRC32 完整性校验" : L"规范哈夫曼编码",
+                ui_rect(action.X + action.Width + 8, action.Y,
+                        card.X + card.Width - action.X - action.Width - 34, 42),
+                app->ui.f10, C_FAINT, UI_ALIGN_RIGHT);
 }
 
-/* 没有文件时的欢迎页：左侧文案 + 特性胶囊 + 右侧插画 + 两张任务卡。 */
 static void draw_workbench(App *app, GpGraphics *g, const Layout *l)
 {
-    RectF area = ui_rect(l->content_x, l->file_y + 6.0f, l->content_w,
-                         l->content_bottom - l->file_y - 6.0f);
-    float gap = 18.0f;
+    RectF area = ui_rect(l->content_x, l->file_y, l->content_w,
+                         l->content_bottom - l->file_y);
+    RectF demo = ui_rect(area.X, area.Y, area.Width, l->compact ? 105 : 120);
+    float gap = 16, y = demo.Y + demo.Height + gap;
     float card_w = (area.Width - gap) * 0.5f;
-    RectF left = ui_rect(area.X, area.Y, card_w, area.Height);
-    RectF right = ui_rect(area.X + card_w + gap, area.Y, card_w, area.Height);
-
+    float card_h = area.Y + area.Height - y;
+    RectF sample = ui_rect(demo.X + demo.Width - 168, demo.Y + (demo.Height - 42) * 0.5f,
+                           145, 42);
     app->r_file_card = ui_rect(0, 0, 0, 0);
     app->r_tabs = ui_rect(0, 0, 0, 0);
     app->r_content = area;
-    draw_task_card(app, g, left, 0);
-    draw_task_card(app, g, right, 1);
+
+    ui_fill_gradient(g, demo, 15, UI_RGB(23, 51, 63), UI_RGB(27, 29, 53), 1);
+    ui_stroke_round(g, demo, 15, UI_RGB(60, 96, 111), 1);
+    ui_text(&app->ui, g, L"三维编码演示",
+            ui_rect(demo.X + 24, demo.Y + (demo.Height - 68) * 0.5f, 283, 38),
+            app->ui.f24b, C_INK, UI_ALIGN_LEFT);
+    ui_text(&app->ui, g, L"用内置样本观察压缩率与实际编码路径。",
+            ui_rect(demo.X + 25, demo.Y + (demo.Height - 68) * 0.5f + 43, 331, 22),
+            app->ui.f11, C_INK_SOFT, UI_ALIGN_LEFT);
+    if (demo.Width >= 722)
+        draw_demo_flow(app, g, sample.X - 172, sample.Y + 21);
+    draw_button(app, g, sample, L"体验示例", ICON_TREE, BTN_SECONDARY, 1, HIT_SAMPLE);
+    ui_line(g, demo.X + 23, demo.Y + demo.Height - 2.0f,
+            demo.X + demo.Width * 0.27f, demo.Y + demo.Height - 2.0f,
+            with_alpha(C_PRIMARY, 134), 1.0f);
+    draw_task_card(app, g, ui_rect(area.X, y, card_w, card_h), 0);
+    draw_task_card(app, g, ui_rect(area.X + card_w + gap, y, card_w, card_h), 1);
 }
 
 /* ------------------------------------------------------------------------- */
@@ -754,14 +609,14 @@ static void draw_length_compare(App *app, GpGraphics *g, RectF r)
     for (i = 0; i < 3; ++i) {
         double bits = i == 0 ? 8.0 : (i == 1 ? avg : entropy);
         float frac = (float)(bits / 8.0);
-        ARGB color = i == 0 ? UI_RGB(210, 205, 200)
+        ARGB color = i == 0 ? C_FAINT
                             : (i == 1 ? C_PRIMARY : C_CYAN);
         y = row_start + (float)i * row_h;
         ui_text(&app->ui, g, labels[i],
                 ui_rect(r.X, y - 1.0f, compact ? 80.0f : 96.0f, 16.0f),
                 label_font, C_MUTED, UI_ALIGN_LEFT);
         ui_fill_round(g, ui_rect(bar_x, y + 4.0f, bar_w, 7.0f), 3.5f,
-                      UI_RGB(247, 246, 245));
+                      C_BORDER_SOFT);
         if (frac > 0.0f)
             ui_fill_round(g, ui_rect(bar_x, y + 4.0f, bar_w * frac, 7.0f),
                           3.5f, color);
@@ -772,11 +627,13 @@ static void draw_length_compare(App *app, GpGraphics *g, RectF r)
     }
     if (r.Height >= 166.0f) {
         wchar_t foot[96];
-        swprintf(foot, 96, L"平均每字节比固定 8 bit 少用 %.2f bit",
-                 8.0 - avg);
+        if (avg < 7.995)
+            swprintf(foot, 96, L"平均每字节比固定 8 bit 少用 %.2f bit", 8.0 - avg);
+        else
+            wcscpy(foot, L"平均码长接近固定的 8 bit。");
         ui_text(&app->ui, g, foot,
                 ui_rect(r.X, r.Y + r.Height - 18.0f, r.Width, 16.0f),
-                app->ui.f9b, UI_RGB(45, 118, 86), UI_ALIGN_LEFT);
+                app->ui.f9b, avg < 7.995 ? C_GREEN : C_MUTED, UI_ALIGN_LEFT);
     }
 }
 
@@ -804,21 +661,18 @@ static void draw_overview(App *app, GpGraphics *g, const Layout *l)
 
     app->r_content = content;
     ui_card(g, left, CARD_RADIUS);
-    ui_card(g, right, CARD_RADIUS);
 
     ui_text(&app->ui, g, L"压缩概览",
             ui_rect(left.X + 20.0f, left.Y + 17.0f, 200.0f, 24.0f),
             app->ui.f17b, C_INK, UI_ALIGN_LEFT);
     draw_pill(&app->ui, g,
               ui_rect(left.X + left.Width - 102.0f, left.Y + 18.0f, 82.0f, 22.0f),
-              L"无损压缩", app->ui.f9b, C_GREEN_SOFT, UI_RGB(45, 118, 86));
+              L"无损压缩", app->ui.f9b, C_GREEN_SOFT, C_GREEN);
 
     if (app->original_size > 0)
         saved = 1.0 - (double)app->archive_size / (double)app->original_size;
     else
         saved = 0.0;
-    if (saved < 0)
-        saved = 0;
     ratio = app->archive_size > 0
                 ? (double)app->original_size / (double)app->archive_size
                 : 0.0;
@@ -827,14 +681,19 @@ static void draw_overview(App *app, GpGraphics *g, const Layout *l)
     donut_size = ui_clamp(ch * 0.34f, 108.0f, 146.0f);
     donut_y = left.Y + 66.0f;
     donut = ui_rect(left.X + 26.0f, donut_y, donut_size, donut_size);
-    ui_donut(g, donut, 15.0f, (float)(saved * (double)app->donut_t),
-             UI_RGB(246, 245, 244), UI_RGB(189, 125, 68), UI_RGB(214, 163, 98));
-    swprintf(value, 64, L"%.1f%%", saved * 100.0);
+    ui_donut(g, donut, 12.0f, (float)(fabs(saved) * (double)app->donut_t),
+             C_BORDER_SOFT, saved < 0 ? C_AMBER : C_CYAN,
+             saved < 0 ? C_RED : C_PRIMARY);
+    if (app->original_size == 0)
+        wcscpy(value, L"—");
+    else
+        swprintf(value, 64, L"%.1f%%", fabs(saved) * 100.0);
     ui_text(&app->ui, g, value,
             ui_rect(donut.X, donut.Y + donut.Height * 0.5f - 24.0f,
                     donut.Width, 32.0f),
-            app->ui.f24b, C_INK, UI_ALIGN_CENTER);
-    ui_text(&app->ui, g, L"空间节省",
+            app->ui.f24b, saved < 0 ? C_AMBER : C_INK, UI_ALIGN_CENTER);
+    ui_text(&app->ui, g, app->original_size == 0 ? L"空文件" :
+            (saved < 0 ? L"空间增加" : L"空间节省"),
             ui_rect(donut.X, donut.Y + donut.Height * 0.5f + 9.0f,
                     donut.Width, 16.0f),
             app->ui.f9b, C_FAINT, UI_ALIGN_CENTER);
@@ -852,7 +711,7 @@ static void draw_overview(App *app, GpGraphics *g, const Layout *l)
     draw_metric(app, g,
                 ui_rect(metrics_x + metrics_w * 0.5f, left.Y + 72.0f,
                         metrics_w * 0.5f, 46.0f),
-                app->is_archive ? L"归档大小" : L"压缩后", packed, C_PRIMARY);
+                (app->is_archive || app->archive) ? L"归档大小" : L"预计归档", packed, C_PRIMARY);
     swprintf(value, 64, ratio > 0 ? L"%.2f×" : L"—", ratio);
     draw_metric(app, g, ui_rect(metrics_x, left.Y + 134.0f, metrics_w * 0.5f, 46.0f),
                 L"压缩比", value, C_INK);
@@ -860,7 +719,7 @@ static void draw_overview(App *app, GpGraphics *g, const Layout *l)
     draw_metric(app, g,
                 ui_rect(metrics_x + metrics_w * 0.5f, left.Y + 134.0f,
                         metrics_w * 0.5f, 46.0f),
-                L"编码效率", value, UI_RGB(45, 118, 86));
+                L"编码效率", value, C_GREEN);
 
     insight = ui_rect(left.X + 18.0f, left.Y + left.Height - 82.0f,
                       left.Width - 36.0f, 64.0f);
@@ -870,8 +729,8 @@ static void draw_overview(App *app, GpGraphics *g, const Layout *l)
                                 left.Width - 40.0f,
                                 insight.Y - 14.0f -
                                 (donut.Y + donut.Height + 22.0f)));
-    ui_fill_round(g, insight, 12.0f, UI_RGB(253, 253, 252));
-    ui_stroke_round(g, insight, 12.0f, UI_RGB(246, 245, 244), 1.0f);
+    ui_fill_round(g, insight, 12.0f, C_RECESSED);
+    ui_stroke_round(g, insight, 12.0f, C_BORDER_SOFT, 1.0f);
     ui_circle(g, insight.X + 24.0f, insight.Y + 24.0f, 12.0f, C_PRIMARY_SOFT);
     ui_icon(&app->ui, g, ICON_SPARK,
             ui_rect(insight.X + 17.0f, insight.Y + 17.0f, 14.0f, 14.0f),
@@ -887,10 +746,10 @@ static void draw_overview(App *app, GpGraphics *g, const Layout *l)
         wcsncpy(line1,
                 L"收益不大：这份数据的分布比较均匀，Huffman 只能省下一点点。",
                 255);
+    } else if (saved < 0.0) {
+        swprintf(line1, 256, L"计入文件头后，归档比原文件大 %.1f%%。", -saved * 100.0);
     } else {
-        wcsncpy(line1,
-                L"压缩后反而更大：数据接近随机，固定文件头抵消了编码收益。",
-                255);
+        wcscpy(line1, L"原文件与归档的大小相同。");
     }
     /*
      * P3-11：普通文件只是计算了 CRC32，并没有和任何“原始数据”比对，
@@ -905,11 +764,11 @@ static void draw_overview(App *app, GpGraphics *g, const Layout *l)
     ui_text(&app->ui, g, line1,
             ui_rect(insight.X + 44.0f, insight.Y + 11.0f,
                     insight.Width - 58.0f, 17.0f),
-            app->ui.f10b, UI_RGB(57, 51, 45), UI_ALIGN_LEFT);
+            app->ui.f10b, C_INK_SOFT, UI_ALIGN_LEFT);
     ui_text(&app->ui, g, line2,
             ui_rect(insight.X + 44.0f, insight.Y + 33.0f,
                     insight.Width - 58.0f, 16.0f),
-            app->ui.f9b, UI_RGB(140, 134, 128), UI_ALIGN_LEFT);
+            app->ui.f9b, C_MUTED, UI_ALIGN_LEFT);
 
     /* analysis card */
     analysis_h = ui_clamp(ch * 0.46f, 170.0f, 226.0f);
@@ -922,10 +781,6 @@ static void draw_overview(App *app, GpGraphics *g, const Layout *l)
     ui_text(&app->ui, g, L"编码分析",
             ui_rect(analysis.X + 16.0f, analysis.Y + 14.0f, 150.0f, 22.0f),
             app->ui.f15b, C_INK, UI_ALIGN_LEFT);
-    draw_pill(&app->ui, g,
-              ui_rect(analysis.X + analysis.Width - 62.0f, analysis.Y + 15.0f,
-                      46.0f, 20.0f),
-              L"统计", app->ui.f9b, UI_RGB(249, 248, 247), C_MUTED);
 
     {
         float row_y = analysis.Y + 48.0f;
@@ -946,14 +801,14 @@ static void draw_overview(App *app, GpGraphics *g, const Layout *l)
             ui_text(&app->ui, g, vals[i],
                     ui_rect(analysis.X, ry, analysis.Width - 16.0f, row_h),
                     app->ui.f13b,
-                    i == 3 ? UI_RGB(45, 118, 86) : C_INK_SOFT,
+                    i == 3 ? C_GREEN : C_INK_SOFT,
                     UI_ALIGN_RIGHT);
         }
         if (analysis_h > 205.0f) {
             ui_line(g, analysis.X + 16.0f, analysis.Y + analysis_h - 22.0f,
                     analysis.X + analysis.Width - 16.0f,
                     analysis.Y + analysis_h - 22.0f,
-                    UI_RGB(247, 246, 245), 1.0f);
+                    C_BORDER_SOFT, 1.0f);
             ui_text(&app->ui, g, L"η = H / L̄，越接近 100% 越接近理论极限",
                     ui_rect(analysis.X + 16.0f, analysis.Y + analysis_h - 19.0f,
                             analysis.Width - 32.0f, 14.0f),
@@ -967,21 +822,20 @@ static void draw_overview(App *app, GpGraphics *g, const Layout *l)
     {
         wchar_t top_text[32];
         int max_rows, rows, topn;
-        float row_h = 24.0f;
+        float row_h = ui_clamp((freq.Height - 66.0f) / 5.0f, 21.0f, 38.0f);
         uint64_t max_freq = 0;
-        swprintf(top_text, 32, L"TOP %d", app->table_count < 5 ? app->table_count : 5);
-        draw_pill(&app->ui, g,
+        max_rows = (int)((freq.Height - 51.0f) / row_h);
+        if (max_rows < 0) max_rows = 0;
+        if (max_rows > 5) max_rows = 5;
+        topn = app->table_count < max_rows ? app->table_count : max_rows;
+        swprintf(top_text, 32, L"TOP %d", topn);
+        if (topn > 0)
+            draw_pill(&app->ui, g,
                   ui_rect(freq.X + freq.Width - 64.0f, freq.Y + 15.0f, 48.0f,
                           20.0f),
-                  top_text, app->ui.f9b, UI_RGB(249, 248, 247), C_MUTED);
-        max_rows = (int)((freq.Height - 48.0f) / row_h);
-        if (max_rows < 2) max_rows = 2;
-        if (max_rows > 6) max_rows = 6;
-        topn = app->table_count < max_rows ? app->table_count : max_rows;
-        for (i = 0; i < app->table_count; ++i) {
-            if (app->tree.freq[app->table_order[i]] > max_freq)
-                max_freq = app->tree.freq[app->table_order[i]];
-        }
+                  top_text, app->ui.f9b, C_ELEVATED, C_MUTED);
+        if (app->table_count > 0)
+            max_freq = app->tree.freq[app->table_order[0]];
         rows = topn;
         for (i = 0; i < rows; ++i) {
             int sym = app->table_order[i];
@@ -993,18 +847,18 @@ static void draw_overview(App *app, GpGraphics *g, const Layout *l)
             float bar_end = freq.X + freq.Width - 62.0f;
             app_byte_short((unsigned char)sym, byte_label, 24);
             format_compact(f, count_text, 24);
-            ui_fill_round(g, chip, 5.0f, UI_RGB(249, 248, 247));
+            ui_fill_round(g, chip, 5.0f, C_ELEVATED);
             ui_text(&app->ui, g, byte_label, chip, app->ui.mono10,
-                    UI_RGB(56, 50, 46), UI_ALIGN_CENTER);
+                    C_INK_SOFT, UI_ALIGN_CENTER);
             if (bar_end > bar_x + 20.0f) {
                 ui_bar(g, ui_rect(bar_x, ry + 6.0f, bar_end - bar_x, 6.0f),
                        max_freq ? (float)((double)f / (double)max_freq) : 0.0f,
-                       UI_RGB(247, 246, 245),
-                       ui_rgba(181, 82, 57, 238 - i * 12));
+                       C_BORDER_SOFT,
+                       with_alpha(C_PRIMARY, 238 - i * 12));
             }
             ui_text(&app->ui, g, count_text,
                     ui_rect(freq.X, ry, freq.Width - 16.0f, 18.0f),
-                    app->ui.f9b, UI_RGB(133, 127, 121), UI_ALIGN_RIGHT);
+                    app->ui.f9b, C_MUTED, UI_ALIGN_RIGHT);
         }
         if (app->table_count == 0) {
             ui_text(&app->ui, g, L"空文件没有字节需要编码",
@@ -1133,7 +987,7 @@ void app_ui_render(App *app, GpGraphics *g)
     }
 
     if (app->tree_presentation && app->tab == 1 && app->tree_valid) {
-        GdipGraphicsClear(g, UI_RGB(5, 8, 20));
+        GdipGraphicsClear(g, C_BG);
         app_tree_draw(app, g, ui_rect(10, 10, (float)app->width - 20,
                                      (float)app->height - 20));
     } else {
@@ -1225,28 +1079,33 @@ static void draw_tree_tab(App *app, GpGraphics *g, const Layout *l)
 /* Table view                                                                */
 /* ------------------------------------------------------------------------- */
 
-/* 把编码按 0/1 逐位画成小方块，0 和 1 用不同颜色区分。 */
+/* Separate long codes into four-bit groups, with the same colors as the tree. */
 static void draw_code_bits(UiTheme *t, GpGraphics *g, const wchar_t *code,
                            RectF area)
 {
+    const float digit = 9.0f;
     float x = area.X;
-    float cw = ui_text_width(t, g, L"0", t->mono10);
-    int i;
-    if (cw <= 0.1f)
-        cw = 6.2f;
-    for (i = 0; code[i] && x + cw < area.X + area.Width - 4.0f; ++i) {
-        wchar_t ch[2];
-        ch[0] = code[i];
-        ch[1] = 0;
-        ui_text(t, g, ch, ui_rect(x, area.Y, cw + 1.0f, area.Height), t->mono10,
-                code[i] == L'1' ? C_PRIMARY : UI_RGB(152, 146, 139),
-                UI_ALIGN_LEFT);
-        x += cw;
+    int len = (int)wcslen(code);
+    int i = 0;
+    while (i < len) {
+        int count = len - i < 4 ? len - i : 4;
+        float group_w = 7 + digit * count;
+        if (x + group_w + (i + count < len ? 13 : 0) >= area.X + area.Width)
+            break;
+        ui_fill_round(g, ui_rect(x, area.Y + (area.Height - 22) * 0.5f, group_w, 22),
+                      4, C_ELEVATED);
+        for (int bit = 0; bit < count; ++bit) {
+            wchar_t ch[2] = {code[i + bit], 0};
+            ui_text(t, g, ch,
+                    ui_rect(x + 3 + digit * bit, area.Y, digit, area.Height),
+                    t->mono11, ch[0] == L'1' ? C_VIOLET : C_PRIMARY, UI_ALIGN_CENTER);
+        }
+        i += count;
+        x += group_w + 4;
     }
-    if (code[i] != 0) {
-        ui_text(t, g, L"…", ui_rect(x + 1.0f, area.Y, 12.0f, area.Height),
-                t->mono10, C_FAINT, UI_ALIGN_LEFT);
-    }
+    if (i < len)
+        ui_text(t, g, L"…", ui_rect(x, area.Y, 12, area.Height), t->mono11,
+                C_FAINT, UI_ALIGN_LEFT);
 }
 
 /* 编码表页：表头 + 可滚动行（字节、字符、频率、概率、编码、长度），
@@ -1293,7 +1152,7 @@ static void draw_table_tab(App *app, GpGraphics *g, const Layout *l)
         c_char = 70.0f;
         c_code = w - c_byte - c_char - c_freq - c_prob - c_len;
     }
-    ui_fill_round(g, header, 8.0f, UI_RGB(250, 250, 249));
+    ui_fill_round(g, header, 8.0f, C_ELEVATED);
     {
         static const wchar_t *heads[6] = {
             L"字节", L"字符", L"频率", L"概率", L"编码", L"长度"
@@ -1319,7 +1178,7 @@ static void draw_table_tab(App *app, GpGraphics *g, const Layout *l)
             }
             ui_text(&app->ui, g, heads[k],
                     ui_rect(rx, header.Y, rw, header.Height),
-                    app->ui.f9b, UI_RGB(156, 151, 144), align);
+                    app->ui.f9b, C_MUTED, align);
         }
     }
 
@@ -1347,11 +1206,11 @@ static void draw_table_tab(App *app, GpGraphics *g, const Layout *l)
 
         if (i % 2 == 1)
             ui_fill_round(g, ui_rect(body.X, ry, body.Width, 34.0f), 0.0f,
-                          UI_RGB(253, 253, 253));
+                          C_RECESSED);
         if (app->mouse_y >= ry && app->mouse_y < ry + 34.0f &&
             app->mouse_x >= body.X && app->mouse_x < body.X + body.Width)
             ui_fill_round(g, ui_rect(body.X, ry, body.Width, 34.0f), 0.0f,
-                          ui_rgba(253, 253, 252, 220));
+                          with_alpha(C_HOVER, 220));
 
         xs[0] = x0 + 10.0f;
         xs[1] = x0 + c_byte;
@@ -1367,16 +1226,16 @@ static void draw_table_tab(App *app, GpGraphics *g, const Layout *l)
         app_code_text(hc->code, hc->length, code, 80);
 
         ui_fill_round(g, ui_rect(xs[0], ry + 7.0f, 40.0f, 20.0f), 5.0f,
-                      UI_RGB(249, 248, 247));
+                      C_ELEVATED);
         ui_text(&app->ui, g, byte_label,
                 ui_rect(xs[0], ry + 7.0f, 40.0f, 20.0f), app->ui.mono10,
-                UI_RGB(57, 50, 45), UI_ALIGN_CENTER);
+                C_INK_SOFT, UI_ALIGN_CENTER);
         ui_text(&app->ui, g, char_label,
                 ui_rect(xs[1], ry, 72.0f, 34.0f), app->ui.f11,
                 C_INK_SOFT, UI_ALIGN_LEFT);
         ui_text(&app->ui, g, freq_text,
                 ui_rect(xs[2], ry, c_freq - 12.0f, 34.0f), app->ui.f11,
-                UI_RGB(89, 83, 78), UI_ALIGN_RIGHT);
+                C_INK_SOFT, UI_ALIGN_RIGHT);
         ui_text(&app->ui, g, pct,
                 ui_rect(xs[3], ry, c_prob - 12.0f, 34.0f), app->ui.f10,
                 C_MUTED, UI_ALIGN_RIGHT);
@@ -1387,7 +1246,7 @@ static void draw_table_tab(App *app, GpGraphics *g, const Layout *l)
             swprintf(len, 24, L"%d bit", hc->length);
             ui_text(&app->ui, g, len,
                     ui_rect(xs[5] - 44.0f, ry, 44.0f, 34.0f), app->ui.f9b,
-                    UI_RGB(168, 163, 156), UI_ALIGN_RIGHT);
+                    C_MUTED, UI_ALIGN_RIGHT);
         }
         (void)k;
     }
@@ -1404,9 +1263,9 @@ static void draw_table_tab(App *app, GpGraphics *g, const Layout *l)
                                       (max_scroll > 0 ? max_scroll : 1.0f));
         RectF track = ui_rect(card.X + card.Width - 8.0f, body.Y, 3.0f, track_h);
         app->r_table_scrollbar = track;
-        ui_fill_round(g, track, 1.5f, UI_RGB(246, 245, 244));
+        ui_fill_round(g, track, 1.5f, C_BORDER_SOFT);
         ui_fill_round(g, ui_rect(track.X, thumb_y, track.Width, thumb_h), 1.5f,
-                      UI_RGB(203, 198, 192));
+                      C_FAINT);
     }
 
     ui_text(&app->ui, g, L"按频率降序",
@@ -1433,9 +1292,9 @@ static float draw_about_chip(App *app, GpGraphics *g, float x, float y,
 {
     float tw = ui_text_width(&app->ui, g, text, app->ui.f10b);
     RectF r = ui_rect(x, y, tw + 28.0f, 27.0f);
-    ui_fill_round(g, r, 13.5f, UI_RGB(250, 250, 249));
-    ui_stroke_round(g, r, 13.5f, UI_RGB(246, 245, 244), 1.0f);
-    ui_text(&app->ui, g, text, r, app->ui.f10b, UI_RGB(94, 88, 83),
+    ui_fill_round(g, r, 13.5f, C_ELEVATED);
+    ui_stroke_round(g, r, 13.5f, C_BORDER_SOFT, 1.0f);
+    ui_text(&app->ui, g, text, r, app->ui.f10b, C_MUTED,
             UI_ALIGN_CENTER);
     return r.Width;
 }
@@ -1457,12 +1316,10 @@ static void draw_about_card(App *app, GpGraphics *g, RectF r, int number,
                             const wchar_t *title, const wchar_t *body,
                             const wchar_t *const *chips, int chip_count)
 {
-    wchar_t num[8];
-    swprintf(num, 8, L"%02d", number);
+    static const UiIcon icons[] = {ICON_INFO, ICON_COMPRESS, ICON_TREE, ICON_SHIELD};
     ui_card(g, r, 16.0f);
-    ui_text(&app->ui, g, num,
-            ui_rect(r.X + 22.0f, r.Y + 19.0f, 40.0f, 18.0f),
-            app->ui.mono10, C_PRIMARY, UI_ALIGN_LEFT);
+    ui_icon(&app->ui, g, icons[number - 1], ui_rect(r.X + 23, r.Y + 19, 21, 21),
+            C_PRIMARY, 1.6f);
     ui_text(&app->ui, g, title,
             ui_rect(r.X + 62.0f, r.Y + 14.0f, r.Width - 84.0f, 30.0f),
             app->ui.f17b, C_INK, UI_ALIGN_LEFT);
@@ -1488,29 +1345,29 @@ static void draw_about_page(App *app, GpGraphics *g)
     RectF back;
     wchar_t foot[192];
 
-    /* 顶部深色主视觉：暖棕渐变 + 同心圆 + 树枝装饰。 */
+    /* 品牌树与同心环，用三维视图的配色。 */
     ui_fill_gradient(g, ui_rect(0, 0, w, hero_h), 0, C_NAVY_TOP,
                      C_NAVY_BOTTOM, 0);
     ui_circle_stroke(g, w * 0.83f, hero_h * 0.4f, 196.0f,
-                     ui_rgba(199, 124, 58, 46), 1.0f);
+                     with_alpha(C_PRIMARY, 46), 1.0f);
     ui_circle_stroke(g, w * 0.83f, hero_h * 0.4f, 144.0f,
-                     ui_rgba(224, 164, 88, 36), 1.0f);
-    ui_circle(g, w * 0.83f, hero_h * 0.4f, 88.0f, ui_rgba(199, 124, 58, 14));
+                     with_alpha(C_VIOLET, 36), 1.0f);
+    ui_circle(g, w * 0.83f, hero_h * 0.4f, 88.0f, with_alpha(C_PRIMARY, 14));
     ui_icon(&app->ui, g, ICON_TREE,
             ui_rect(w * 0.83f - 56.0f, hero_h * 0.4f - 56.0f, 112.0f, 112.0f),
-            ui_rgba(181, 82, 57, 96), 1.5f);
+            with_alpha(C_PRIMARY, 96), 1.5f);
 
     back = ui_rect(28.0f, 22.0f, 156.0f, 36.0f);
-    ui_fill_round(g, back, 9.0f, ui_rgba(255, 254, 250, 210));
-    ui_stroke_round(g, back, 9.0f, UI_RGB(232, 222, 210), 1.0f);
+    ui_fill_round(g, back, 9.0f, with_alpha(C_ELEVATED, 210));
+    ui_stroke_round(g, back, 9.0f, C_BORDER, 1.0f);
     ui_text(&app->ui, g, L"←  返回工作台", back, app->ui.f10b,
             C_INK_SOFT, UI_ALIGN_CENTER);
     app_hit_add(app, HIT_ABOUT_CLOSE, back);
 
-    ui_text(&app->ui, g, L"ABOUT HUFFMAN STUDIO",
+    ui_text(&app->ui, g, L"软件课程设计",
             ui_rect(margin, 72.0f, 460.0f, 18.0f), app->ui.f10b,
             C_PRIMARY, UI_ALIGN_LEFT);
-    ui_text(&app->ui, g, L"让压缩过程，变得可见。",
+    ui_text(&app->ui, g, L"关于 Huffman Studio",
             ui_rect(margin, 94.0f, w - margin * 2.0f, 52.0f),
             app->ui.f30b, C_INK, UI_ALIGN_LEFT);
     ui_text_wrap(&app->ui, g,
@@ -1518,7 +1375,7 @@ static void draw_about_page(App *app, GpGraphics *g)
                  L"它把哈夫曼树、规范码、位流和校验值放进同一个界面，"
                  L"让“为什么能压小”和“为什么能还原”都看得见。",
                  ui_rect(margin, 154.0f, ui_min(720.0f, w - margin * 2.0f), 64.0f),
-                 app->ui.f13, UI_RGB(107, 99, 90), 0);
+                 app->ui.f13, C_MUTED, 0);
 
     /* 两枚胶囊：版本号 + 课程/班级署名（HUST光电2607班）。 */
     {
@@ -1529,22 +1386,22 @@ static void draw_about_page(App *app, GpGraphics *g)
         float tw = ui_text_width(&app->ui, g, team, app->ui.f10b) + 26.0f;
         ui_fill_round(g, ui_rect(vx, vy, vw, 28.0f), 14.0f, C_PRIMARY);
         ui_text(&app->ui, g, ver, ui_rect(vx, vy, vw, 28.0f), app->ui.f10b,
-                UI_RGB(255, 250, 246), UI_ALIGN_CENTER);
+                C_ON_ACCENT, UI_ALIGN_CENTER);
         vx += vw + 10.0f;
         ui_fill_round(g, ui_rect(vx, vy, tw, 28.0f), 14.0f,
-                      ui_rgba(255, 254, 250, 190));
+                      with_alpha(C_ELEVATED, 190));
         ui_stroke_round(g, ui_rect(vx, vy, tw, 28.0f), 14.0f,
-                        UI_RGB(226, 212, 197), 1.0f);
+                        C_BORDER, 1.0f);
         ui_text(&app->ui, g, team, ui_rect(vx, vy, tw, 28.0f), app->ui.f10b,
                 C_INK_SOFT, UI_ALIGN_CENTER);
     }
 
     ui_text(&app->ui, g, L"C11  ·  WIN32  ·  GDI+",
             ui_rect(w - margin - 260.0f, 210.0f, 260.0f, 18.0f),
-            app->ui.mono10, UI_RGB(146, 132, 116), UI_ALIGN_RIGHT);
+            app->ui.mono10, C_MUTED, UI_ALIGN_RIGHT);
     ui_text(&app->ui, g, L"LOCAL / LOSSLESS / SINGLE EXE",
             ui_rect(w - margin - 330.0f, 232.0f, 330.0f, 18.0f),
-            app->ui.mono10, UI_RGB(162, 148, 132), UI_ALIGN_RIGHT);
+            app->ui.mono10, C_FAINT, UI_ALIGN_RIGHT);
 
     top = hero_h + 24.0f;
     card_w = (w - margin * 2.0f - gap) * 0.5f;
@@ -1569,7 +1426,7 @@ static void draw_about_page(App *app, GpGraphics *g)
         draw_about_card(app, g, ui_rect(margin, top, card_w, card_h), 1,
                         L"关于这个项目",
                         L"面向日常使用的桌面压缩工具：统计 256 种字节频率，用最小堆"
-                        L"构建带权路径最短的二叉树，生成规范码并写入位流，毫秒级完成，"
+                        L"构建带权路径最短的二叉树，生成规范码并写入位流，"
                         L"结果可逐字节验证。打开文件即可看到压缩率、熵和树的形状。"
                         L"本项目是 HUST光电2607班 的课程设计作品。",
                         chips1, 3);
@@ -1577,8 +1434,8 @@ static void draw_about_page(App *app, GpGraphics *g)
                         ui_rect(margin + card_w + gap, top, card_w, card_h), 2,
                         L"核心能力",
                         L"压缩任意文件为 .huf；解压前校验魔数、版本、Kraft 关系、"
-                        L"补位与 CRC32。另含放射树、规范码表、压缩率/熵分析和拖放"
-                        L"工作区；每一步都可撤销，从不覆盖原文件。",
+                        L"补位与 CRC32。可在三维树上查看并复制规范码，也可以对照"
+                        L"编码表和压缩概览。",
                         chips2, 3);
         draw_about_card(app, g,
                         ui_rect(margin, top + card_h + gap, card_w, card_h), 3,
@@ -1604,7 +1461,7 @@ static void draw_about_page(App *app, GpGraphics *g)
             app->ui.f9b, C_MUTED, UI_ALIGN_LEFT);
     ui_text(&app->ui, g, L"所有处理，完全在这台电脑上完成。",
             ui_rect(margin, h - 36.0f, w - margin * 2.0f, 18.0f),
-            app->ui.f9b, UI_RGB(45, 118, 86), UI_ALIGN_RIGHT);
+            app->ui.f9b, C_GREEN, UI_ALIGN_RIGHT);
 }
 
 /* ------------------------------------------------------------------------- */
@@ -1616,8 +1473,8 @@ static void draw_principle_card(App *app, GpGraphics *g, RectF r, int number,
                                 const wchar_t *title, const wchar_t *body)
 {
     wchar_t num[8];
-    ui_fill_round(g, r, 12.0f, UI_RGB(251, 251, 250));
-    ui_stroke_round(g, r, 12.0f, UI_RGB(246, 245, 244), 1.0f);
+    ui_fill_round(g, r, 12.0f, C_RECESSED);
+    ui_stroke_round(g, r, 12.0f, C_BORDER_SOFT, 1.0f);
     swprintf(num, 8, L"%02d", number);
     draw_pill(&app->ui, g, ui_rect(r.X + 14.0f, r.Y + 14.0f, 30.0f, 20.0f),
               num, app->ui.f9b, C_PRIMARY_SOFT, C_PRIMARY);
@@ -1644,7 +1501,7 @@ static void draw_modal(App *app, GpGraphics *g)
     if (app->modal == 0)
         return;
     ui_fill_round(g, ui_rect(0, 0, (float)app->width, (float)app->height), 0.0f,
-                  ui_rgba(29, 23, 20, (int)(100 * t)));
+                  with_alpha(C_BG, (int)(100 * t)));
 
     if (app->modal == 1) {
         w = ui_min(680.0f, (float)app->width - 60.0f);
@@ -1662,7 +1519,7 @@ static void draw_modal(App *app, GpGraphics *g)
     app->r_modal_card = card;
     ui_shadow(g, card, 20.0f, 60, 10.0f);
     ui_fill_round(g, card, 18.0f, C_SURFACE);
-    ui_stroke_round(g, card, 18.0f, UI_RGB(229, 226, 222), 1.0f);
+    ui_stroke_round(g, card, 18.0f, C_BORDER, 1.0f);
     draw_icon_button(app, g,
                      ui_rect(card.X + card.Width - 44.0f, card.Y + 12.0f, 30.0f,
                              30.0f),
@@ -1707,8 +1564,8 @@ static void draw_modal(App *app, GpGraphics *g)
 
         formula = ui_rect(card.X + 28.0f, card.Y + h - 118.0f, card.Width - 56.0f,
                           66.0f);
-        ui_fill_round(g, formula, 12.0f, UI_RGB(250, 243, 234));
-        ui_stroke_round(g, formula, 12.0f, UI_RGB(235, 223, 209), 1.0f);
+        ui_fill_round(g, formula, 12.0f, C_PRIMARY_SOFT);
+        ui_stroke_round(g, formula, 12.0f, C_BORDER, 1.0f);
         ui_text(&app->ui, g, L"香农熵  H = −Σ p·log₂p",
                 ui_rect(formula.X + 16.0f, formula.Y + 9.0f,
                         formula.Width * 0.36f - 20.0f, 20.0f),
@@ -1728,11 +1585,11 @@ static void draw_modal(App *app, GpGraphics *g)
         RectF logo = ui_rect(card.X + w * 0.5f - 28.0f, card.Y + 28.0f, 56.0f,
                              56.0f);
         ui_shadow(g, logo, 16.0f, 40, 5.0f);
-        ui_fill_gradient(g, logo, 16.0f, UI_RGB(189, 125, 68),
-                         UI_RGB(161, 72, 50), 1);
+        ui_fill_gradient(g, logo, 16.0f, C_PRIMARY_3,
+                         C_PRIMARY, 1);
         ui_icon(&app->ui, g, ICON_TREE,
                 ui_rect(logo.X + 14.0f, logo.Y + 14.0f, 28.0f, 28.0f),
-                UI_RGB(255, 255, 255), 1.7f);
+                C_ON_ACCENT, 1.7f);
         ui_text(&app->ui, g, L"Huffman Studio",
                 ui_rect(card.X, card.Y + 98.0f, w, 28.0f), app->ui.f20b, C_INK,
                 UI_ALIGN_CENTER);
@@ -1747,7 +1604,7 @@ static void draw_modal(App *app, GpGraphics *g)
                      app->ui.f10, C_MUTED, 1);
         ui_text(&app->ui, g, L"“每一个 bit，都有它的理由。”",
                 ui_rect(card.X, card.Y + 235.0f, w, 20.0f), app->ui.f10b,
-                UI_RGB(172, 87, 66), UI_ALIGN_CENTER);
+                C_PRIMARY, UI_ALIGN_CENTER);
         draw_button(app, g,
                     ui_rect(card.X + w * 0.5f - 60.0f, card.Y + h - 56.0f, 120.0f,
                             36.0f),
@@ -1768,7 +1625,7 @@ static void draw_modal(App *app, GpGraphics *g)
         app_format_bytes(app->modal_out_size, size_text, 64);
         ui_fill_round(g,
                       ui_rect(card.X + 30.0f, card.Y + 162.0f, w - 60.0f, 52.0f),
-                      10.0f, UI_RGB(251, 250, 250));
+                      10.0f, C_RECESSED);
         ui_text(&app->ui, g, L"文件大小",
                 ui_rect(card.X + 44.0f, card.Y + 171.0f, 80.0f, 14.0f),
                 app->ui.f9b, C_FAINT, UI_ALIGN_LEFT);
@@ -1780,7 +1637,7 @@ static void draw_modal(App *app, GpGraphics *g)
                 app->ui.f9b, C_FAINT, UI_ALIGN_LEFT);
         ui_text(&app->ui, g, L"CRC32 通过",
                 ui_rect(card.X + w - 120.0f, card.Y + 187.0f, 90.0f, 20.0f),
-                app->ui.f10b, UI_RGB(45, 118, 86), UI_ALIGN_LEFT);
+                app->ui.f10b, C_GREEN, UI_ALIGN_LEFT);
         ui_text(&app->ui, g, app->modal_out_path,
                 ui_rect(card.X + 30.0f, card.Y + 224.0f, w - 60.0f, 16.0f),
                 app->ui.f9b, C_FAINT, UI_ALIGN_CENTER);
@@ -1801,10 +1658,10 @@ static void draw_modal(App *app, GpGraphics *g)
                     ui_rect(card.X + 20.0f, card.Y + 246.0f, w - 40.0f, 16.0f),
                     app->ui.f9b, C_MUTED, UI_ALIGN_CENTER);
             ui_fill_round(g, ui_rect(bar_x, bar_y, 220.0f, 4.0f), 2.0f,
-                          ui_rgba(220, 216, 211, 200));
+                          with_alpha(C_BORDER, 200));
             if (frac > 0.0f)
                 ui_fill_round(g, ui_rect(bar_x, bar_y, 220.0f * frac, 4.0f),
-                              2.0f, ui_rgba(189, 125, 68, 210));
+                              2.0f, with_alpha(C_PRIMARY, 210));
         } else {
             ui_text(&app->ui, g, L"Esc 或点击“完成”关闭",
                     ui_rect(card.X + 20.0f, card.Y + 246.0f, w - 40.0f, 16.0f),
@@ -1847,16 +1704,16 @@ static void draw_toast(App *app, GpGraphics *g)
     y = (float)app->height - 66.0f + (1.0f - alpha) * 8.0f;
     r = ui_rect(x, y, w, h);
     ui_shadow(g, r, 12.0f, (int)(46 * alpha), 5.0f);
-    ui_fill_round(g, r, 12.0f, ui_rgba(255, 253, 249, (int)(250 * alpha)));
-    ui_stroke_round(g, r, 12.0f, ui_rgba(228, 216, 202, (int)(245 * alpha)),
+    ui_fill_round(g, r, 12.0f, with_alpha(C_ELEVATED, (int)(250 * alpha)));
+    ui_stroke_round(g, r, 12.0f, with_alpha(C_BORDER, (int)(245 * alpha)),
                     1.0f);
     ui_circle(g, r.X + 24.0f, r.Y + 22.0f, 11.0f,
-              app->toast_error ? ui_rgba(168, 63, 47, (int)(45 * alpha))
-                               : ui_rgba(58, 124, 92, (int)(45 * alpha)));
+              app->toast_error ? with_alpha(C_RED, (int)(45 * alpha))
+                               : with_alpha(C_GREEN, (int)(45 * alpha)));
     ui_icon(&app->ui, g, icon,
             ui_rect(r.X + 17.0f, r.Y + 15.0f, 14.0f, 14.0f),
             app->toast_error ? C_RED : C_GREEN, 1.5f);
     ui_text(&app->ui, g, app->toast_text,
             ui_rect(r.X + 44.0f, r.Y, w - 58.0f, h), app->ui.f11,
-            ui_rgba(52, 46, 40, (int)(250 * alpha)), UI_ALIGN_LEFT);
+            with_alpha(C_INK, (int)(250 * alpha)), UI_ALIGN_LEFT);
 }

@@ -137,9 +137,9 @@ static void enable_dpi_awareness(void)
 static void set_dark_frame(HWND hwnd)
 {
     BOOL dark = TRUE;
-    /* 标题栏跟随界面主色，避免和浅色客户区之间出现深色横条。 */
-    COLORREF caption = RGB(32, 27, 24);
-    COLORREF border = RGB(32, 27, 24);
+    /* 标题栏跟随工作台的深色背景。 */
+    COLORREF caption = RGB(9, 17, 28);
+    COLORREF border = RGB(46, 67, 85);
     int corner = 2; /* DWMWCP_ROUND */
     DwmSetWindowAttribute(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, &dark,
                           sizeof(dark));

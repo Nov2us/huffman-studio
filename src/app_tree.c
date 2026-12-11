@@ -1,5 +1,6 @@
 /* 规范编码树与原生透视渲染。坐标、相机和深度排序都在三维空间中计算。 */
 #include "app_internal.h"
+#include "ui_palette.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -10,10 +11,10 @@
 #define ROOT_Y (-169.0f)
 #define TAU 6.28318530718f
 #define ROOT_LIGHT UI_RGB(255, 221, 154)
-#define MAP_TEXT UI_RGB(238, 245, 249)
-#define MAP_MUTED UI_RGB(151, 174, 192)
-#define MAP_RULE UI_RGB(39, 58, 74)
-#define MAP_PANEL UI_RGB(15, 24, 36)
+#define MAP_TEXT C_INK
+#define MAP_MUTED C_MUTED
+#define MAP_RULE C_BORDER_SOFT
+#define MAP_PANEL C_SURFACE
 
 typedef struct {
     float cosine_yaw, sine_yaw, cosine_pitch, sine_pitch;
@@ -33,7 +34,8 @@ typedef struct {
 
 static ARGB branch_color(int bit, int alpha)
 {
-    return bit ? ui_rgba(186, 156, 255, alpha) : ui_rgba(111, 242, 221, alpha);
+    ARGB color = bit ? C_VIOLET : C_PRIMARY;
+    return (color & 0x00ffffffu) | ((ARGB)alpha << 24);
 }
 
 void app_tree_reset_camera(App *app)
