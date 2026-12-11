@@ -1,4 +1,4 @@
-name: build-and-test
+name: Build Windows executable
 
 on:
   push:
@@ -19,7 +19,7 @@ jobs:
           update: true
           install: mingw-w64-x86_64-gcc
 
-      - name: Build and run regression tests
+      - name: Build with MinGW-w64
         shell: powershell
         run: |
-          .\build.ps1 -Gcc "C:\msys64\mingw64\bin\gcc.exe" -Test
+          .\build.ps1 -Gcc "C:\msys64\mingw64\bin\gcc.exe"

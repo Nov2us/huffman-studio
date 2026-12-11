@@ -12,7 +12,7 @@
 #include <stdint.h>
 
 /* 归档格式（.huf）：
- *   固定头 20 字节：magic "HUF1" + 版本 + 原始长度 + CRC32 + 符号数 + 保留
+ *   固定头 20 字节：magic "HUF1" + 原始长度 + CRC32 + 符号数 + 格式版本
  *   编码表 used_count * 2 字节：每个符号的字节值 + 码长
  *   负载：MSB-first 的位流，最后一个字节用 0 补齐
  * 这样解码端只凭文件本身就能重建树，不需要任何外部信息。 */
@@ -88,6 +88,10 @@ typedef struct {
 /* 统计频率并建树。成功返回 0；失败返回 -1 并把 UTF-8 原因写进 err。 */
 int huf_build(const uint8_t *data, size_t size, HufTree *tree,
               char *err, size_t err_size);
+
+/* 分析成功解压后的数据，沿用已校验归档的码长。只填统计和码表，不构造合并树。 */
+int huf_analyze_archive(const uint8_t *decoded, size_t size, const HufArchive *info,
+                        HufTree *tree, char *err, size_t err_size);
 
 /* 释放树占用的节点池并清零，可重复调用。 */
 void huf_tree_free(HufTree *tree);

@@ -226,66 +226,74 @@ void huf_tree_free(HufTree *tree)
     memset(tree, 0, sizeof(*tree));
 }
 
-/*
- * 根据每个符号的码长重建规范哈夫曼码（canonical code）。
- * 算法：先统计每个长度有多少个码字（count），再按“短码在前、同长按符号值递增”
- * 递推出每个长度的首个码（next），最后给同长度的符号依次分配。
- * 只有一个符号时特判为 1 位码 0，否则单符号文件会得到 0 位码而无法编码。
- * 返回 0 成功；码长超过 HUF_MAX_CODE_LEN 或前缀码空间溢出时返回 -1 并写 err。
- */
-static int assign_canonical_codes(HufTree *tree, char *err, size_t err_size)
+/* 编码、解码和归档分析共用同一套规范码分配规则。 */
+static int canonical_codes(const uint8_t lengths[HUF_MAX_SYMBOLS],
+                           uint64_t codes[HUF_MAX_SYMBOLS],
+                           char *err, size_t err_size)
 {
-    int count[HUF_MAX_CODE_LEN + 1];
+    unsigned count[HUF_MAX_CODE_LEN + 1] = {0};
     uint64_t next[HUF_MAX_CODE_LEN + 1];
     uint64_t code = 0;
     int len, sym;
-    int used = tree->used_count;
 
-    memset(count, 0, sizeof(count));
-    memset(next, 0, sizeof(next));
-
-    if (used == 1) {
-        for (sym = 0; sym < 256; ++sym) {
-            if (tree->codes[sym].freq != 0) {
-                tree->codes[sym].length = 1;
-                tree->codes[sym].code = 0;
-                tree->max_depth = 1;
-                break;
-            }
-        }
-        return 0;
-    }
-
-    for (sym = 0; sym < 256; ++sym) {
-        len = tree->codes[sym].length;
-        if (len > HUF_MAX_CODE_LEN) {
+    for (sym = 0; sym < HUF_MAX_SYMBOLS; ++sym) {
+        if (lengths[sym] > HUF_MAX_CODE_LEN) {
             set_error(err, err_size, "频率分布过于极端，码长超过 63 位");
             return -1;
         }
-        if (len > 0)
-            ++count[len];
+        if (lengths[sym] != 0)
+            ++count[lengths[sym]];
+        codes[sym] = 0;
     }
-
     for (len = 1; len <= HUF_MAX_CODE_LEN; ++len) {
-        code = (code + (uint64_t)count[len - 1]) << 1;
+        uint64_t limit = 1ULL << len;
+        code = (code + count[len - 1]) << 1;
+        if (code > limit || count[len] > limit - code) {
+            set_error(err, err_size, "码表构建失败：前缀码溢出");
+            return -1;
+        }
         next[len] = code;
     }
-
-    for (len = 1; len <= HUF_MAX_CODE_LEN; ++len) {
-        for (sym = 0; sym < 256; ++sym) {
-            uint64_t limit;
-            if (tree->codes[sym].length != len)
-                continue;
-            tree->codes[sym].code = next[len];
-            limit = 1ULL << len;
-            if (next[len] >= limit) {
-                set_error(err, err_size, "码表构建失败：前缀码溢出");
-                return -1;
-            }
-            ++next[len];
-        }
+    for (sym = 0; sym < HUF_MAX_SYMBOLS; ++sym) {
+        len = lengths[sym];
+        if (len != 0)
+            codes[sym] = next[len]++;
     }
     return 0;
+}
+
+static int assign_canonical_codes(HufTree *tree, char *err, size_t err_size)
+{
+    uint8_t lengths[HUF_MAX_SYMBOLS];
+    uint64_t codes[HUF_MAX_SYMBOLS];
+    int sym;
+    for (sym = 0; sym < HUF_MAX_SYMBOLS; ++sym)
+        lengths[sym] = tree->codes[sym].length;
+    if (canonical_codes(lengths, codes, err, err_size) != 0)
+        return -1;
+    for (sym = 0; sym < HUF_MAX_SYMBOLS; ++sym)
+        tree->codes[sym].code = codes[sym];
+    return 0;
+}
+
+static void summarize_codes(HufTree *tree)
+{
+    int sym;
+    for (sym = 0; sym < HUF_MAX_SYMBOLS; ++sym) {
+        HufCode *c = &tree->codes[sym];
+        c->freq = tree->freq[sym];
+        if (c->freq == 0)
+            continue;
+        c->probability = (long double)c->freq / (long double)tree->total_bytes;
+        tree->entropy -= c->probability * log2l(c->probability);
+        tree->bitstream_bits += c->freq * c->length;
+    }
+    if (tree->total_bytes != 0)
+        tree->avg_code_len = (long double)tree->bitstream_bits / tree->total_bytes;
+    if (tree->avg_code_len > 0.0L)
+        tree->efficiency = tree->entropy / tree->avg_code_len;
+    tree->bitstream_bytes = (tree->bitstream_bits + 7u) / 8u;
+    tree->archive_bytes = tree->header_bytes + tree->bitstream_bytes;
 }
 
 /*
@@ -420,6 +428,9 @@ int huf_build(const uint8_t *data, size_t size, HufTree *tree,
         }
     }
 
+    if (used == 1)
+        tree->max_depth = 1;
+
     if (assign_canonical_codes(tree, err, err_size) != 0) {
         free(heap_storage);
         free(stack);
@@ -427,28 +438,7 @@ int huf_build(const uint8_t *data, size_t size, HufTree *tree,
         return -1;
     }
 
-    /* Statistics + exact encoded size. */
-    {
-        long double entropy = 0.0L;
-        long double avg = 0.0L;
-        uint64_t bits = 0;
-        for (sym = 0; sym < 256; ++sym) {
-            HufCode *c = &tree->codes[sym];
-            if (c->freq == 0)
-                continue;
-            c->probability = (long double)c->freq / (long double)size;
-            if (size > 0)
-                entropy -= c->probability * log2l(c->probability);
-            avg += c->probability * (long double)c->length;
-            bits += c->freq * (uint64_t)c->length;
-        }
-        tree->entropy = entropy;
-        tree->avg_code_len = avg;
-        tree->efficiency = (avg > 0.0L) ? (entropy / avg) : 0.0L;
-        tree->bitstream_bits = bits;
-        tree->bitstream_bytes = (bits + 7u) / 8u;
-        tree->archive_bytes = tree->header_bytes + tree->bitstream_bytes;
-    }
+    summarize_codes(tree);
 
     free(heap_storage);
     free(stack);
@@ -722,6 +712,32 @@ int huf_archive_parse(const uint8_t *data, size_t size, HufArchive *archive,
     return 0;
 }
 
+int huf_analyze_archive(const uint8_t *decoded, size_t size, const HufArchive *info,
+                        HufTree *tree, char *err, size_t err_size)
+{
+    size_t pos;
+    int i;
+
+    memset(tree, 0, sizeof(*tree));
+    tree->total_bytes = size;
+    tree->header_bytes = info->header_bytes;
+    tree->used_count = info->symbol_count;
+    for (pos = 0; pos < size; ++pos)
+        ++tree->freq[decoded[pos]];
+    for (i = 0; i < info->symbol_count; ++i) {
+        unsigned sym = info->symbols[i];
+        int len = info->lengths[i];
+        tree->codes[sym].symbol = (uint8_t)sym;
+        tree->codes[sym].length = (uint8_t)len;
+        if (len > tree->max_depth)
+            tree->max_depth = len;
+    }
+    if (assign_canonical_codes(tree, err, err_size) != 0)
+        return -1;
+    summarize_codes(tree);
+    return 0;
+}
+
 /* ------------------------------------------------------------------------- */
 /* Decoding                                                                  */
 /* ------------------------------------------------------------------------- */
@@ -740,7 +756,6 @@ int huf_decompress(const uint8_t *data, size_t size, size_t max_output,
     HufArchive *info = archive ? archive : &local;
     uint8_t length_by_symbol[256];
     uint64_t code_by_symbol[256];
-    int count_by_length[HUF_MAX_CODE_LEN + 1];
     int *child0 = NULL;
     int *child1 = NULL;
     int *node_symbol = NULL;
@@ -794,34 +809,14 @@ int huf_decompress(const uint8_t *data, size_t size, size_t max_output,
     }
 
     memset(length_by_symbol, 0, sizeof(length_by_symbol));
-    memset(code_by_symbol, 0, sizeof(code_by_symbol));
-    memset(count_by_length, 0, sizeof(count_by_length));
-
     for (i = 0; i < (int)info->symbol_count; ++i) {
         sym = info->symbols[i];
         len = info->lengths[i];
         length_by_symbol[sym] = (uint8_t)len;
-        ++count_by_length[len];
         max_nodes += len;
     }
-
-    /* Rebuild exactly the same canonical codes as the encoder. */
-    {
-        uint64_t code = 0;
-        uint64_t next[HUF_MAX_CODE_LEN + 1];
-        memset(next, 0, sizeof(next));
-        for (len = 1; len <= HUF_MAX_CODE_LEN; ++len) {
-            code = (code + (uint64_t)count_by_length[len - 1]) << 1;
-            next[len] = code;
-        }
-        for (len = 1; len <= HUF_MAX_CODE_LEN; ++len) {
-            for (sym = 0; sym < 256; ++sym) {
-                if (length_by_symbol[sym] != len)
-                    continue;
-                code_by_symbol[sym] = next[len]++;
-            }
-        }
-    }
+    if (canonical_codes(length_by_symbol, code_by_symbol, err, err_size) != 0)
+        goto cleanup;
 
     child0 = (int *)malloc((size_t)max_nodes * sizeof(int));
     child1 = (int *)malloc((size_t)max_nodes * sizeof(int));

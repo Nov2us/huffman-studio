@@ -5,8 +5,8 @@
 1 24 "app.manifest"
 
 1 VERSIONINFO
-FILEVERSION 1,0,0,0
-PRODUCTVERSION 1,0,0,0
+FILEVERSION 2,1,0,0
+PRODUCTVERSION 2,1,0,0
 FILEFLAGSMASK 0x3fL
 FILEFLAGS 0x0L
 FILEOS 0x40004L
@@ -19,11 +19,11 @@ BEGIN
         BEGIN
             VALUE "CompanyName", "Huffman Studio"
             VALUE "FileDescription", "Huffman Studio - 本地无损压缩工具"
-            VALUE "FileVersion", "1.0.0.0"
+            VALUE "FileVersion", "2.1.0.0"
             VALUE "InternalName", "huffman_studio"
             VALUE "OriginalFilename", "huffman_studio.exe"
             VALUE "ProductName", "Huffman Studio"
-            VALUE "ProductVersion", "1.0.0.0"
+            VALUE "ProductVersion", "2.1.0.0"
             VALUE "LegalCopyright", "Course design project"
         END
     END

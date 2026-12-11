@@ -17,6 +17,7 @@
  *      所以后画的浮层天然盖住底下的按钮。
  */
 #include "app_internal.h"
+#include "demo_data.h"
 #include "file_io.h"
 
 #include <math.h>
@@ -43,12 +44,17 @@ void app_invalidate(App *app)
 
 /* 启动 15ms 的动画定时器并立即重画一次。
  * 所有“需要过渡动画”的动作都靠它把循环踢起来，app_tick 里再决定何时停。 */
+static void app_start_animation(App *app)
+{
+    if (app != NULL && app->hwnd != NULL && !app->timer_on) {
+        app->last_tick = GetTickCount64();
+        app->timer_on = SetTimer(app->hwnd, 1, 15, NULL) != 0;
+    }
+}
+
 void app_kick(App *app)
 {
-    if (app == NULL || app->hwnd == NULL)
-        return;
-    SetTimer(app->hwnd, 1, 15, NULL);
-    app->timer_on = 1;
+    app_start_animation(app);
     app_invalidate(app);
 }
 
@@ -372,126 +378,6 @@ static int read_whole_file(const wchar_t *path, uint8_t **out, size_t *out_size,
 /* Tree layout and table ordering                                            */
 /* ------------------------------------------------------------------------- */
 
-#define TREE_RADIAL_RX 410.0f
-#define TREE_RADIAL_RY 182.0f
-#define TREE_TWO_PI 6.28318530718f
-
-/* Leaves are ordered clockwise around an ellipse; each internal node sits on
- * the bisector of its children's angles.  That keeps every subtree inside its
- * own wedge, so the radial drawing has no crossing branches and fills the
- * wide canvas far better than a top-down layout. */
-static float radial_angle(const HufTree *tree, HufNode *node, float *angles,
-                          int *next_leaf, int used)
-{
-    int index = (int)(node - tree->nodes);
-    float angle;
-    if (node->left == NULL && node->right == NULL) {
-        angle = -1.57079632679f +
-                TREE_TWO_PI * (float)(*next_leaf) / (float)(used > 0 ? used : 1);
-        (*next_leaf)++;
-        angles[index] = angle;
-        return angle;
-    }
-    {
-        float a = node->left ? radial_angle(tree, node->left, angles, next_leaf,
-                                            used)
-                             : 0.0f;
-        float b = node->right ? radial_angle(tree, node->right, angles, next_leaf,
-                                             used)
-                              : 0.0f;
-        if (node->left && node->right) {
-            float sx = cosf(a) + cosf(b);
-            float sy = sinf(a) + sinf(b);
-            if (fabsf(sx) < 1e-5f && fabsf(sy) < 1e-5f)
-                angle = (a + b) * 0.5f;
-            else
-                angle = atan2f(sy, sx);
-        } else {
-            angle = node->left ? a : b;
-        }
-    }
-    angles[index] = angle;
-    return angle;
-}
-
-/* 把角度和深度换算成画布坐标：根在中心，内部节点半径随深度线性增长
- * （0.18 起步避免挤在圆心），叶子固定在椭圆边界上。 */
-static int radial_layout(App *app, TreePos *pos)
-{
-    int n = app->tree.node_count;
-    int next_leaf = 0, i;
-    float *angles = (float *)calloc((size_t)n, sizeof(float));
-    if (angles == NULL)
-        return -1;
-    radial_angle(&app->tree, app->tree.root, angles, &next_leaf,
-                 app->tree.used_count);
-    if (n == 1) {
-        pos[0].x = 0.0f;
-        pos[0].y = 0.0f;
-        free(angles);
-        return 0;
-    }
-    for (i = 0; i < n; ++i) {
-        HufNode *node = &app->tree.nodes[i];
-        float depth = (float)node->depth;
-        float t = app->tree.max_depth > 0
-                      ? depth / (float)app->tree.max_depth
-                      : 0.0f;
-        float rf;
-        if (node->left == NULL && node->right == NULL)
-            rf = 1.0f;
-        else if (node->parent == NULL)
-            rf = 0.0f;
-        else
-            rf = 0.18f + 0.82f * t;
-        pos[i].x = cosf(angles[i]) * TREE_RADIAL_RX * rf;
-        pos[i].y = sinf(angles[i]) * TREE_RADIAL_RY * rf;
-    }
-    free(angles);
-    return 0;
-}
-
-/* 构建树图布局：分配坐标数组、径向摆放、记录外接框中心与尺寸。
- * 之后缩放/平移都以 world_cx/cy 为基准，tree_fit=1 表示“自动适应画布”。 */
-int app_tree_layout_build(App *app)
-{
-    TreePos *pos;
-    int i;
-    float minx, maxx, miny, maxy;
-
-    free(app->tree_pos);
-    app->tree_pos = NULL;
-    app->tree_pos_count = 0;
-    if (!app->tree_valid || app->tree.node_count <= 0 || app->tree.root == NULL)
-        return -1;
-
-    pos = (TreePos *)calloc((size_t)app->tree.node_count, sizeof(TreePos));
-    if (pos == NULL)
-        return -1;
-    if (radial_layout(app, pos) != 0) {
-        free(pos);
-        return -1;
-    }
-
-    minx = maxx = pos[0].x;
-    miny = maxy = pos[0].y;
-    for (i = 1; i < app->tree.node_count; ++i) {
-        if (pos[i].x < minx) minx = pos[i].x;
-        if (pos[i].x > maxx) maxx = pos[i].x;
-        if (pos[i].y < miny) miny = pos[i].y;
-        if (pos[i].y > maxy) maxy = pos[i].y;
-    }
-    app->tree_pos = pos;
-    app->tree_pos_count = app->tree.node_count;
-    app->tree_world_cx = (minx + maxx) * 0.5f;
-    app->tree_world_cy = (miny + maxy) * 0.5f;
-    app->tree_world_w = maxx - minx;
-    app->tree_world_h = maxy - miny;
-    app->tree_fit = 1;
-    app->tree_hover = -1;
-    return 0;
-}
-
 typedef struct {
     int symbol;
     uint64_t freq;
@@ -517,7 +403,7 @@ void app_table_order_build(App *app)
     if (!app->tree_valid)
         return;
     for (i = 0; i < 256; ++i) {
-        if (app->tree.freq[i] > 0) {
+        if (app->tree.codes[i].length > 0) {
             items[n].symbol = i;
             items[n].freq = app->tree.freq[i];
             ++n;
@@ -622,8 +508,8 @@ static int loaded_build_archive(Loaded *doc, uint8_t *raw, size_t raw_size,
                        &doc->original, &doc->original_size,
                        &doc->meta, err, err_count) != 0)
         return -1;
-    if (huf_build(doc->original, doc->original_size, &doc->tree,
-                  err, err_count) != 0)
+    if (huf_analyze_archive(doc->original, doc->original_size, &doc->meta,
+                            &doc->tree, err, err_count) != 0)
         return -1;
     doc->tree_valid = 1;
     return 0;
@@ -648,12 +534,17 @@ static void app_clear_document(App *app)
     app->is_archive = 0;
     app->is_demo = 0;
     memset(&app->meta, 0, sizeof(app->meta));
-    free(app->tree_pos);
-    app->tree_pos = NULL;
-    app->tree_pos_count = 0;
+    app->tree_node_count = 0;
+    app->tree_dragging = 0;
+    app->tree_preview = -1;
+    app->tree_preview_strength = 0.0f;
+    app->tree_orbit = 0;
+    app->tree_presentation = 0;
+    app->tree_fit_scale = 0;
     app->table_count = 0;
     app->table_scroll = 0;
     app->tree_hover = -1;
+    app->tree_selected = -1;
     app->tree_fit = 1;
     app->tree_scale = 0;
     app->tree_pan_x = 0;
@@ -707,10 +598,10 @@ static void app_commit_document(App *app, Loaded *doc, const wchar_t *path,
     app->table_scroll = 0;
 
     if (demo) {
-        wcsncpy(app->name, display_name ? display_name : L"示例文本.txt", 511);
+        wcsncpy(app->name, display_name ? display_name : L"树冠演示.bin", 511);
         app->name[511] = 0;
         wcsncpy(app->modified_text, L"内置示例", 63);
-        wcsncpy(app->ext_text, L"TXT", 31);
+        path_extension(app->name, app->ext_text, 32);
         app->path[0] = 0;
         app->dir[0] = 0;
     } else {
@@ -726,11 +617,7 @@ static void app_commit_document(App *app, Loaded *doc, const wchar_t *path,
     app_format_bytes(app->file_size, app->size_text, 64);
 
     app_table_order_build(app);
-    if (app_tree_layout_build(app) != 0) {
-        /* The tree is still usable for the table; the canvas will stay empty. */
-        app->tree_pos = NULL;
-        app->tree_pos_count = 0;
-    }
+    app_tree_layout_build(app);
 
     memset(doc, 0, sizeof(*doc));
     if (app->headless) {
@@ -805,11 +692,12 @@ static int app_load_path_sync(App *app, const wchar_t *path)
 /* P0-2: background jobs                                                     */
 /* ------------------------------------------------------------------------- */
 
-/* 后台线程要做的三种活：打开（读+建树）、编码写盘、解压写盘。 */
+/* 后台处理文件读取、编解码或内置示例。 */
 typedef enum {
     APP_JOB_OPEN = 1,
     APP_JOB_COMPRESS,
-    APP_JOB_DECOMPRESS
+    APP_JOB_DECOMPRESS,
+    APP_JOB_DEMO
 } AppJobKind;
 
 /* 一个后台任务的全部输入输出。由 UI 线程 malloc，worker 填结果，
@@ -893,6 +781,38 @@ static void job_set_error_narrow(AppJob *job, const char *message,
         job->err[511] = 0;
 }
 
+/* Built-in data follows the same analysis path as a file read from disk.
+ * Each complete page has the same byte histogram; the file cap is in MiB. */
+static int load_demo_data(App *app, Loaded *doc, AppJob *job, char *err, size_t err_count)
+{
+    size_t size = app->max_bytes < DEMO_DATA_BYTES ? (size_t)app->max_bytes : DEMO_DATA_BYTES;
+    uint8_t *raw = (uint8_t *)malloc(size);
+    if (raw == NULL) {
+        snprintf(err, err_count, "内存不足，无法准备演示数据。");
+        return -1;
+    }
+    demo_fill_page(raw);
+    for (size_t offset = DEMO_PAGE_BYTES; offset < size; offset += DEMO_PAGE_BYTES) {
+        if (job != NULL && offset % (16u * DEMO_PAGE_BYTES) == 0) {
+            if (job_is_cancelled(job)) {
+                free(raw);
+                return -1;
+            }
+            job_report(job, 5 + (int)(offset * 25u / size));
+        }
+        memcpy(raw + offset, raw, DEMO_PAGE_BYTES);
+    }
+    if (job != NULL)
+        job_report(job, 36);
+    return loaded_build_plain(doc, raw, size, err, err_count);
+}
+
+static void commit_demo_data(App *app, Loaded *doc)
+{
+    app_commit_document(app, doc, NULL, L"树冠演示.bin", 1);
+    app_set_tab(app, 1);
+}
+
 /* 后台线程主体。
  *
  * OPEN：读文件 -> 判断是归档还是普通文件 -> 建 Loaded -> 用 PostMessage
@@ -908,6 +828,21 @@ static unsigned __stdcall app_job_thread(void *param)
     App *app = job->app;
     wchar_t werr[512] = {0};
     char nerr[512] = {0};
+
+    if (job->kind == APP_JOB_DEMO) {
+        int rc;
+        job_report(job, 5);
+        rc = load_demo_data(app, &job->doc, job, nerr, sizeof(nerr));
+        if (job_is_cancelled(job))
+            job_set_error(job, L"已取消。");
+        else if (rc != 0)
+            job_set_error_narrow(job, nerr, L"无法生成示例数据。");
+        else {
+            job->ok = 1;
+            job_report(job, 100);
+        }
+        goto finished;
+    }
 
     if (job->kind == APP_JOB_OPEN) {
         uint8_t *raw = NULL;
@@ -1087,6 +1022,9 @@ static int app_start_job(App *app, int kind, const wchar_t *path,
     if (kind == APP_JOB_OPEN) {
         wcsncpy(app->job_title, L"正在读取并建立编码树…", 63);
         detail = job_file_name(path);
+    } else if (kind == APP_JOB_DEMO) {
+        wcsncpy(app->job_title, L"正在准备树冠演示…", 63);
+        detail = L"生成样本并计算编码";
     } else if (kind == APP_JOB_COMPRESS) {
         wcsncpy(app->job_title, L"正在编码并写入归档…", 63);
         detail = job_file_name(out);
@@ -1189,8 +1127,12 @@ void app_job_done(App *app)
         return;
     }
 
+    if (ok && kind == APP_JOB_DEMO && cancelled)
+        ok = 0;
     if (ok) {
-        if (kind == APP_JOB_OPEN) {
+        if (kind == APP_JOB_DEMO) {
+            commit_demo_data(app, &job->doc);
+        } else if (kind == APP_JOB_OPEN) {
             app_commit_document(app, &job->doc, job->path, NULL, 0);
             if (app->is_archive) {
                 wchar_t msg[640], original_text[64];
@@ -1665,38 +1607,21 @@ static void reveal_path(App *app, const wchar_t *path)
     ShellExecuteW(app->hwnd, L"open", L"explorer.exe", args, NULL, SW_SHOWNORMAL);
 }
 
-/* 生成内置示例文本（150 段英文，约 32 KB）并直接提交为当前文档，
- * 让第一次打开程序的用户不必先找文件就能看到完整界面。 */
+/* Interactive mode uses the normal worker; PNG rendering waits here. */
 void app_load_demo(App *app)
 {
-    static const char *seed =
-        "#%03d  Huffman coding assigns shorter codes to bytes that appear more often.\n"
-        "A prefix code can be decoded one bit at a time, without any separator.\n"
-        "The tree is built greedily by merging the two lightest nodes.\n"
-        "Only the code lengths are stored; the decoder rebuilds the tree.\n"
-        "CRC32 proves that the restored file is identical to the original.\n\n";
-    size_t capacity = 80000, used = 0;
-    char *data = (char *)malloc(capacity);
-    Loaded doc;
+    Loaded doc = {0};
     char err[512] = {0};
-    int i;
-    if (app->job_busy) {
-        app_toast(app, L"正在处理上一个任务，请稍候。", 0);
+    if (app == NULL || app->job_busy)
+        return;
+    if (!app->headless) {
+        app_start_job(app, APP_JOB_DEMO, NULL, NULL, 0);
         return;
     }
-    if (data == NULL)
-        return;
-    for (i = 0; i < 150 && used + 400 < capacity; ++i) {
-        used += (size_t)snprintf(data + used, capacity - used, seed, i + 1);
-    }
-    memset(&doc, 0, sizeof(doc));
-    if (loaded_build_plain(&doc, (uint8_t *)data, used, err, sizeof(err)) != 0) {
+    if (load_demo_data(app, &doc, NULL, err, sizeof(err)) == 0)
+        commit_demo_data(app, &doc);
+    else
         loaded_release(&doc);
-        app_toast(app, L"无法生成示例数据。", 1);
-        return;
-    }
-    app_commit_document(app, &doc, NULL, L"示例文本.txt", 1);
-    app_toast(app, L"已载入示例文本 · 切换标签查看编码树和编码表", 0);
 }
 
 /* 拖入单个文件：按落点判断属于压缩区还是解压区，类型不符时给出提示；
@@ -1973,6 +1898,10 @@ void app_set_tab(App *app, int tab)
     if (app == NULL || tab < 0 || tab > 2)
         return;
     app->tab = tab;
+    if (tab != 1) {
+        app->tree_presentation = 0;
+        app->tree_orbit = 0;
+    }
     app->tree_hover = -1;
     if (app->tree_valid)
         app->workbench = 0;
@@ -1984,7 +1913,7 @@ void app_set_tab(App *app, int tab)
 }
 
 /* 把整型编码按 MSB-first 展开成 0101 字符串，供编码表和剪贴板使用。 */
-static void code_text(uint64_t code, int length, wchar_t *out, size_t count)
+void app_code_text(uint64_t code, int length, wchar_t *out, size_t count)
 {
     int i;
     if (count == 0)
@@ -2001,6 +1930,43 @@ static void code_text(uint64_t code, int length, wchar_t *out, size_t count)
     out[length] = 0;
 }
 
+static int clipboard_text(HWND owner, const wchar_t *text)
+{
+    size_t bytes = (wcslen(text) + 1) * sizeof(*text);
+    HGLOBAL mem = GlobalAlloc(GMEM_MOVEABLE, bytes);
+    void *dst;
+    int ok = 0;
+    if (mem == NULL)
+        return 0;
+    dst = GlobalLock(mem);
+    if (dst != NULL) {
+        memcpy(dst, text, bytes);
+        GlobalUnlock(mem);
+        if (OpenClipboard(owner)) {
+            ok = EmptyClipboard() && SetClipboardData(CF_UNICODETEXT, mem) != NULL;
+            CloseClipboard();
+        }
+    }
+    if (!ok)
+        GlobalFree(mem);
+    return ok;
+}
+
+static void app_copy_tree_code(App *app)
+{
+    int index = app->tree_selected >= 0 ? app->tree_selected : app->tree_hover;
+    const HufCode *code;
+    wchar_t bits[HUF_MAX_CODE_LEN + 1];
+    if (index < 0 || index >= app->tree_node_count)
+        return;
+    code = &app->tree.codes[app->tree_nodes[index].symbol];
+    app_code_text(code->code, code->length, bits, HUF_MAX_CODE_LEN + 1);
+    if (app->hwnd) {
+        int ok = clipboard_text(app->hwnd, bits);
+        app_toast(app, ok ? L"编码已复制。" : L"无法写入剪贴板。", !ok);
+    }
+}
+
 /* 把整张编码表以 TSV 写进剪贴板（字节/字符/频率/概率/编码/长度），
  * 直接粘到 Excel 或报告里就能用。失败时按阶段给出不同的 toast。 */
 void app_clipboard_table(App *app)
@@ -2009,8 +1975,6 @@ void app_clipboard_table(App *app)
     wchar_t *buffer;
     wchar_t code[80], ch[32], pct[32];
     int i;
-    HGLOBAL mem;
-    void *dst;
 
     if (app == NULL || !app->tree_valid || app->table_count == 0) {
         app_toast(app, L"当前没有可复制的编码表。", 1);
@@ -2031,7 +1995,7 @@ void app_clipboard_table(App *app)
         HufCode *hc = &app->tree.codes[sym];
         app_byte_char((unsigned char)sym, ch, 32);
         app_format_pct((double)hc->probability, pct, 32);
-        code_text(hc->code, hc->length, code, 80);
+        app_code_text(hc->code, hc->length, code, 80);
         used += (size_t)swprintf(buffer + used, capacity - used,
                                  L"0x%02X\t%ls\t%llu\t%ls\t%ls\t%d\r\n",
                                  sym, ch,
@@ -2040,64 +2004,51 @@ void app_clipboard_table(App *app)
         if (used + 320 >= capacity)
             break;
     }
-    if (!OpenClipboard(app->hwnd)) {
-        free(buffer);
-        app_toast(app, L"无法访问剪贴板。", 1);
-        return;
-    }
-    EmptyClipboard();
-    mem = GlobalAlloc(GMEM_MOVEABLE, (used + 1) * sizeof(wchar_t));
-    if (mem == NULL) {
-        CloseClipboard();
-        free(buffer);
-        app_toast(app, L"内存不足，无法复制编码表。", 1);
-        return;
-    }
-    dst = GlobalLock(mem);
-    if (dst == NULL) {
-        GlobalFree(mem);
-        CloseClipboard();
-        free(buffer);
+    if (clipboard_text(app->hwnd, buffer))
+        app_toast(app, L"编码表已复制，可以直接粘贴到表格或报告中。", 0);
+    else
         app_toast(app, L"无法写入剪贴板。", 1);
-        return;
-    }
-    memcpy(dst, buffer, used * sizeof(wchar_t));
-    ((wchar_t *)dst)[used] = 0;
-    GlobalUnlock(mem);
-    if (SetClipboardData(CF_UNICODETEXT, mem) == NULL)
-        GlobalFree(mem);
-    CloseClipboard();
     free(buffer);
-    app_toast(app, L"编码表已复制，可以直接粘贴到表格或报告中。", 0);
 }
 
-/* 以鼠标位置为锚点缩放树图：先把锚点换算成世界坐标，改缩放后再反算平移，
- * 保证光标下的那个节点停在原地。缩放范围 0.02x ~ 4x。 */
+/* 缩放以鼠标为锚点，并按初始适配比例限制范围。 */
 void app_tree_zoom(App *app, float factor, float anchor_x, float anchor_y)
 {
-    float old_scale, new_scale, cx, cy, wx, wy;
-    if (app == NULL || app->tree_pos == NULL || app->tree_scale <= 0)
+    float old, scale, ratio, cx, cy;
+    if (app->tree_node_count == 0 || app->tree_scale <= 0 ||
+        !ui_contains(app->r_tree_canvas, anchor_x, anchor_y))
         return;
-    if (!ui_contains(app->r_tree_canvas, anchor_x, anchor_y))
+    old = app->tree_scale;
+    scale = ui_clamp(old * factor, app->tree_fit_scale * 0.65f,
+                     app->tree_fit_scale * 6.0f);
+    if (fabsf(scale - old) < 0.0001f)
         return;
-    old_scale = app->tree_scale;
-    new_scale = ui_clamp(old_scale * factor, 0.02f, 4.0f);
-    if (fabsf(new_scale - old_scale) < 0.0001f)
-        return;
-    cx = app->r_tree_canvas.X + app->r_tree_canvas.Width * 0.5f;
-    cy = app->r_tree_canvas.Y + app->r_tree_canvas.Height * 0.5f;
-    wx = (anchor_x - cx - app->tree_pan_x) / old_scale + app->tree_world_cx;
-    wy = (anchor_y - cy - app->tree_pan_y) / old_scale + app->tree_world_cy;
-    app->tree_scale = new_scale;
-    app->tree_pan_x = anchor_x - cx - (wx - app->tree_world_cx) * new_scale;
-    app->tree_pan_y = anchor_y - cy - (wy - app->tree_world_cy) * new_scale;
+    ratio = scale / old;
+    cx = anchor_x - app->r_tree_canvas.X - app->r_tree_canvas.Width * 0.5f;
+    cy = anchor_y - app->r_tree_canvas.Y - app->r_tree_canvas.Height * APP_TREE_CENTER_Y;
+    app->tree_pan_x = cx + (app->tree_pan_x - cx) * ratio;
+    app->tree_pan_y = cy + (app->tree_pan_y - cy) * ratio;
+    app->tree_pan_target_x = app->tree_pan_x;
+    app->tree_pan_target_y = app->tree_pan_y;
+    app->tree_scale = scale;
     app->tree_fit = 0;
-    app_invalidate(app);
+    app->tree_hover = -1;
+    app_kick(app);
 }
 
 /* ------------------------------------------------------------------------- */
 /* Input                                                                     */
 /* ------------------------------------------------------------------------- */
+
+/* Cursor hit and rendered preview are separate. A fly-by need not light a path. */
+static void tree_set_hover(App *app, int leaf)
+{
+    if (leaf == app->tree_hover)
+        return;
+    app->tree_hover = leaf;
+    app->tree_hover_since = GetTickCount64();
+    app_start_animation(app);
+}
 
 /* 鼠标移动：处理拖动画布、拖表格滚动条、更新悬停高亮与叶子节点吸附。
  * 只有在真的发生变化时才重画，避免无意义的整帧刷新。 */
@@ -2118,12 +2069,25 @@ void app_mouse_move(App *app, float x, float y)
     }
 
     if (app->tree_dragging) {
-        app->tree_pan_x += dx;
-        app->tree_pan_y += dy;
-        app->tree_drag_x = x;
-        app->tree_drag_y = y;
+        if (app->tree_dragging == 1) {
+            dx = x - app->tree_drag_x;
+            dy = y - app->tree_drag_y;
+            if (dx * dx + dy * dy < 16.0f)
+                return;
+            app->tree_dragging = 2;
+            tree_set_hover(app, -1);
+        }
+        if (app->tree_pan_drag) {
+            app->tree_pan_target_x += dx;
+            app->tree_pan_target_y += dy;
+        } else {
+            /* The front of the scene follows the pointer in screen space. */
+            app->tree_yaw_target -= dx * 0.0075f;
+            app->tree_pitch_target = ui_clamp(app->tree_pitch_target + dy * 0.006f,
+                                             -0.35f, 1.34f);
+        }
         app->tree_fit = 0;
-        app_invalidate(app);
+        app_start_animation(app);
         return;
     }
     if (app->table_dragging) {
@@ -2146,34 +2110,10 @@ void app_mouse_move(App *app, float x, float y)
         changed = 1;
     }
 
-    if (app->modal == 0 && app->tab == 1 &&
-        ui_contains(app->r_tree_canvas, x, y)) {
-        int old = app->tree_hover;
-        int i, best = -1;
-        float best_dist = 18.0f;
-        float cx = app->r_tree_canvas.X + app->r_tree_canvas.Width * 0.5f;
-        float cy = app->r_tree_canvas.Y + app->r_tree_canvas.Height * 0.5f;
-        for (i = 0; i < app->tree_pos_count; ++i) {
-            HufNode *node = &app->tree.nodes[i];
-            float sx, sy, d;
-            if (node->symbol < 0)
-                continue;
-            sx = cx + app->tree_pan_x +
-                 (app->tree_pos[i].x - app->tree_world_cx) * app->tree_scale;
-            sy = cy + app->tree_pan_y +
-                 (app->tree_pos[i].y - app->tree_world_cy) * app->tree_scale;
-            d = (sx - x) * (sx - x) + (sy - y) * (sy - y);
-            if (d < best_dist * best_dist) {
-                best_dist = sqrtf(d);
-                best = i;
-            }
-        }
-        app->tree_hover = best;
-        if (old != best)
-            changed = 1;
-    } else if (app->tree_hover != -1) {
-        app->tree_hover = -1;
-        changed = 1;
+    {
+        int leaf = !app->tree_orbit && app->modal == 0 && !app->about && app->tab == 1
+                       ? app_tree_pick(app, x, y) : -1;
+        tree_set_hover(app, leaf);
     }
     if (changed)
         app_invalidate(app);
@@ -2184,10 +2124,40 @@ void app_mouse_leave(App *app)
 {
     int changed = app->hover != HIT_NONE || app->tree_hover != -1;
     app->hover = HIT_NONE;
-    app->tree_hover = -1;
+    tree_set_hover(app, -1);
     app->mouse_tracking = 0;
     if (changed)
         app_invalidate(app);
+}
+
+void app_capture_lost(App *app)
+{
+    if (app->tree_dragging || app->table_dragging) {
+        app->tree_dragging = 0;
+        app->table_dragging = 0;
+        tree_set_hover(app, -1);
+        app_invalidate(app);
+    }
+}
+
+void app_set_tree_presentation(App *app, int enabled)
+{
+    app->tree_presentation = enabled && app->tree_valid && app->tab == 1;
+    app->tree_fit = 1;
+    app->tree_hover = -1;
+    app_invalidate(app);
+}
+
+void app_set_tree_angle(App *app, float degrees)
+{
+    app->tree_yaw = app->tree_yaw_target =
+        remainderf(degrees, 360.0f) * 0.01745329252f;
+}
+
+void app_select_tree_byte(App *app, int symbol)
+{
+    app->tree_selected = app_tree_find(app, symbol);
+    app_invalidate(app);
 }
 
 /* 把鼠标 y 映射成表格滚动位置（拖动滚动条时用）。 */
@@ -2231,8 +2201,11 @@ void app_mouse_down(App *app, float x, float y)
         return;
     }
 
-    if (app->tab == 1 && ui_contains(app->r_tree_canvas, x, y)) {
+    if (app->tab == 1 && !app->about && app->tree_node_count > 0 &&
+        ui_contains(app->r_tree_canvas, x, y)) {
         app->tree_dragging = 1;
+        app->tree_orbit = 0;
+        app->tree_pan_drag = (GetKeyState(VK_SHIFT) & 0x8000) != 0;
         app->tree_drag_x = x;
         app->tree_drag_y = y;
         app->hover = HIT_NONE;
@@ -2279,6 +2252,11 @@ void app_mouse_up(App *app, float x, float y)
     }
 
     if (app->tree_dragging) {
+        if (app->tree_dragging == 1) {
+            int leaf = app_tree_pick(app, x, y);
+            app->tree_selected = leaf == app->tree_selected ? -1 : leaf;
+            tree_set_hover(app, leaf);
+        }
         app->tree_dragging = 0;
         if (app->hwnd)
             ReleaseCapture();
@@ -2302,10 +2280,10 @@ void app_mouse_up(App *app, float x, float y)
 /* 滚轮：树页缩放，表格页滚动 3 行；有任务或弹层时忽略。 */
 void app_mouse_wheel(App *app, float x, float y, int delta)
 {
-    if (app->job_busy || app->modal != 0)
+    if (app->job_busy || app->modal != 0 || app->about || delta == 0)
         return;
     if (app->tab == 1 && ui_contains(app->r_tree_canvas, x, y)) {
-        float factor = delta > 0 ? 1.12f : 1.0f / 1.12f;
+        float factor = powf(1.15f, (float)delta / WHEEL_DELTA);
         app_tree_zoom(app, factor, x, y);
     } else if (app->tab == 2) {
         int step = (int)(delta / WHEEL_DELTA) * 3;
@@ -2323,6 +2301,12 @@ void app_mouse_wheel(App *app, float x, float y, int delta)
  * 绘制层只负责登记 id+矩形，两者互不知道对方的细节。 */
 static void dispatch_hit(App *app, int id)
 {
+    if (id >= HIT_TREE_SYMBOL && id < HIT_TREE_SYMBOL + HUF_MAX_SYMBOLS) {
+        int node = app_tree_find(app, id - HIT_TREE_SYMBOL);
+        app->tree_selected = app->tree_selected == node ? -1 : node;
+        app_invalidate(app);
+        return;
+    }
     switch (id) {
     case HIT_OPEN:
     case HIT_DROP:
@@ -2376,15 +2360,29 @@ static void dispatch_hit(App *app, int id)
                       app->r_tree_canvas.Y + app->r_tree_canvas.Height * 0.5f);
         break;
     case HIT_TREE_FIT:
-        app->tree_fit = 1;
-        app->tree_pan_x = 0;
-        app->tree_pan_y = 0;
+        app_tree_reset_camera(app);
+        app_invalidate(app);
+        break;
+    case HIT_TREE_ORBIT:
+        app->tree_orbit = !app->tree_orbit;
+        app->tree_hover = -1;
+        app_kick(app);
+        break;
+    case HIT_TREE_PRESENT:
+        app_set_tree_presentation(app, !app->tree_presentation);
+        break;
+    case HIT_TREE_COPY:
+        app_copy_tree_code(app);
+        break;
+    case HIT_TREE_CLEAR:
+        app->tree_selected = -1;
         app_invalidate(app);
         break;
     case HIT_COPY:
         app_clipboard_table(app);
         break;
     case HIT_NAV_ABOUT:
+        app->tree_orbit = 0;
         app->about = 1;
         app->modal = 0;
         app->pressed = HIT_NONE;
@@ -2446,9 +2444,16 @@ void app_key_down(App *app, WPARAM key)
         }
         if (app->modal != 0)
             app_open_modal(app, 0);
+        else if (app->tree_presentation)
+            app_set_tree_presentation(app, 0);
+        else if (app->tab == 1) {
+            app->tree_selected = app->tree_hover = -1;
+            app_invalidate(app);
+        }
         return;
     }
     if (key == VK_F1) {
+        app->tree_orbit = 0;
         app->about = 1;
         app->modal = 0;
         app->hover = HIT_NONE;
@@ -2456,16 +2461,32 @@ void app_key_down(App *app, WPARAM key)
         app_invalidate(app);
         return;
     }
-    if (app->about)
+    if (app->about || app->modal != 0)
         return;
-    if (!ctrl)
+    if (!ctrl) {
+        if (app->tab == 1 && app->tree_valid) {
+            if (key == VK_HOME)
+                dispatch_hit(app, HIT_TREE_FIT);
+            else if (key == VK_F11)
+                dispatch_hit(app, HIT_TREE_PRESENT);
+            else if (key == VK_SPACE && app->tree_node_count > 0)
+                dispatch_hit(app, HIT_TREE_ORBIT);
+            else if (key == VK_ADD || key == VK_OEM_PLUS)
+                dispatch_hit(app, HIT_TREE_ZOOM_IN);
+            else if (key == VK_SUBTRACT || key == VK_OEM_MINUS)
+                dispatch_hit(app, HIT_TREE_ZOOM_OUT);
+        }
         return;
+    }
     switch (key) {
     case 'O':
         app_open_dialog(app);
         break;
     case 'S':
-        app_compress(app);
+        if (app->is_archive)
+            app_decompress(app);
+        else
+            app_compress(app);
         break;
     case 'D':
         app_decompress(app);
@@ -2473,6 +2494,8 @@ void app_key_down(App *app, WPARAM key)
     case 'C':
         if (app->tab == 2)
             app_clipboard_table(app);
+        else if (app->tab == 1)
+            app_copy_tree_code(app);
         break;
     case '1':
         app_set_tab(app, 0);
@@ -2503,7 +2526,7 @@ static uint64_t app_read_max_bytes(void)
     if (n > 0 && n < 32) {
         wchar_t *end = NULL;
         unsigned long mb = wcstoul(text, &end, 10);
-        if (end != text && mb >= 1 && mb <= 4096)
+        if (end != text && *end == 0 && mb >= 1 && mb <= 4096)
             return (uint64_t)mb * 1024u * 1024u;
     }
     return APP_MAX_BYTES;
@@ -2530,6 +2553,7 @@ App *app_create(HWND hwnd, float dpi, int width, int height)
     app->hover = HIT_NONE;
     app->pressed = HIT_NONE;
     app->tree_hover = -1;
+    app->tree_selected = -1;
     app->tree_fit = 1;
     app->last_tick = GetTickCount64();
     ui_theme_init(&app->ui);
@@ -2572,7 +2596,6 @@ void app_destroy(App *app)
     app->job_busy = 0;
 
     app_clear_document(app);
-    free(app->tree_pos);
     ui_theme_free(&app->ui);
     free(app);
 }
@@ -2584,13 +2607,59 @@ void app_set_view(App *app, int width, int height, float dpi)
         return;
     if (width < 1) width = 1;
     if (height < 1) height = 1;
+    if (app->width == width && app->height == height &&
+        (dpi <= 0 || app->dpi == dpi))
+        return;
     app->width = width;
     app->height = height;
     if (dpi > 0)
         app->dpi = dpi;
-    if (app->tree_scale <= 0)
+    if (app->tree_scale <= 0 ||
+        (fabsf(app->tree_scale - app->tree_fit_scale) < 0.0001f &&
+         app->tree_pan_x == 0 && app->tree_pan_y == 0))
         app->tree_fit = 1;
     app_invalidate(app);
+}
+
+static int approach(float *current, float target, float fraction, float tolerance)
+{
+    float delta = target - *current;
+    if (delta == 0.0f)
+        return 0;
+    *current = fabsf(delta) <= tolerance ? target : *current + delta * fraction;
+    return 1;
+}
+
+static int tree_tick(App *app, uint64_t now, float dt)
+{
+    int active = 0;
+    int hover = app->tree_selected < 0 && !app->tree_orbit && !app->tree_dragging &&
+                now - app->tree_hover_since >= 48 ? app->tree_hover : -1;
+    float camera_fraction = 1.0f - expf(-dt / 0.019f);
+    float opacity_target;
+
+    if (app->tree_orbit) {
+        app->tree_yaw = app->tree_yaw_target =
+            remainderf(app->tree_yaw + dt * 0.29f, 6.2831853f);
+        active = 1;
+    } else {
+        active |= approach(&app->tree_yaw, app->tree_yaw_target, camera_fraction, 0.00025f);
+        active |= approach(&app->tree_pitch, app->tree_pitch_target, camera_fraction, 0.00025f);
+        if (app->tree_yaw == app->tree_yaw_target && fabsf(app->tree_yaw) > 6.2831853f)
+            app->tree_yaw_target = app->tree_yaw = remainderf(app->tree_yaw, 6.2831853f);
+    }
+    active |= approach(&app->tree_pan_x, app->tree_pan_target_x, camera_fraction, 0.06f);
+    active |= approach(&app->tree_pan_y, app->tree_pan_target_y, camera_fraction, 0.06f);
+
+    if (app->tree_preview_strength == 0.0f)
+        app->tree_preview = hover;
+    opacity_target = hover >= 0 && hover == app->tree_preview ? 1.0f : 0.0f;
+    active |= approach(&app->tree_preview_strength, opacity_target,
+                       1.0f - expf(-dt / (opacity_target > 0 ? 0.11f : 0.047f)), 0.012f);
+    if (app->tree_hover >= 0 && hover < 0 && app->tree_selected < 0 &&
+        now - app->tree_hover_since < 48)
+        active = 1;
+    return active;
 }
 
 /* 每 15ms 的动画心跳。
@@ -2611,6 +2680,10 @@ void app_tick(App *app)
     app->last_tick = now;
     if (dt > 0.1f)
         dt = 0.1f;
+
+    if (app->tab == 1 && !app->about && !app->job_busy &&
+        app->modal == 0 && app->tree_node_count > 0)
+        active |= tree_tick(app, now, dt);
 
     if (app->job_busy)
         active = 1; /* 让进度层持续重绘，即使其他动画都结束了 */
@@ -2652,8 +2725,6 @@ void app_tick(App *app)
     }
     if (active) {
         app_invalidate(app);
-        SetTimer(app->hwnd, 1, 15, NULL);
-        app->timer_on = 1;
     } else if (app->timer_on) {
         KillTimer(app->hwnd, 1);
         app->timer_on = 0;

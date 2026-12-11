@@ -39,14 +39,6 @@
 #define C_NAVY_BOTTOM UI_RGB(248, 244, 238)
 #define C_NAV_TEXT    UI_RGB(92, 85, 78)
 #define C_NAV_MUTED   UI_RGB(150, 137, 124)
-#define C_TECH_BG     UI_RGB(252, 246, 238)
-#define C_TECH_BG_2   UI_RGB(247, 235, 222)
-#define C_TECH_EDGE   UI_RGB(232, 216, 199)
-#define C_TECH_CYAN   UI_RGB(181, 82, 57)
-#define C_TECH_INDIGO UI_RGB(199, 124, 58)
-#define C_TECH_TEXT   UI_RGB(58, 50, 43)
-#define C_TECH_MUTED  UI_RGB(140, 128, 116)
-
 #define CARD_RADIUS 16.0f
 
 typedef enum {
@@ -265,23 +257,6 @@ static void draw_nav_item(App *app, GpGraphics *g, RectF r, UiIcon icon,
     app_hit_add(app, id, r);
 }
 
-/* 侧栏底部的小快捷卡片（当前未调用，保留给后续版本）。 */
-static void draw_side_quick(App *app, GpGraphics *g, RectF r, UiIcon icon,
-                            const wchar_t *text, int id)
-{
-    int hover = app->hover == id;
-    if (hover)
-        ui_fill_round(g, r, 9.0f, ui_rgba(255, 255, 255, 7));
-    ui_icon(&app->ui, g, icon,
-            ui_rect(r.X + 16.0f, r.Y + (r.Height - 15.0f) * 0.5f, 15.0f, 15.0f),
-            hover ? UI_RGB(246, 226, 205) : C_NAV_MUTED, 1.6f);
-    ui_text(&app->ui, g, text,
-            ui_rect(r.X + 43.0f, r.Y, r.Width - 50.0f, r.Height),
-            app->ui.f11, hover ? UI_RGB(233, 229, 225) : C_NAV_TEXT,
-            UI_ALIGN_LEFT);
-    app_hit_add(app, id, r);
-}
-
 /* 画整个左侧栏：品牌区（图标 + 名称 + 副标题）、导航列表、底部“本地处理”卡片，
  * 最右侧一条 1px 分隔线把侧栏和内容区分开。
  * 导航项由 draw_nav_item 绘制并登记热区 HIT_NAV_1/2。 */
@@ -343,7 +318,7 @@ static void draw_sidebar(App *app, GpGraphics *g, const Layout *l)
                          bottom_card.Width - 26.0f, 30.0f),
                  app->ui.f9b, C_MUTED, 0);
 
-    swprintf(version, 96, L"v1.0  ·  LOCAL-FIRST");
+    swprintf(version, 96, L"v2.1  ·  LOCAL-FIRST");
     ui_text(&app->ui, g, version,
             ui_rect(16.0f, (float)app->height - 30.0f, l->side_w - 32.0f, 16.0f),
             app->ui.f9b, C_FAINT, UI_ALIGN_LEFT);
@@ -377,9 +352,10 @@ static void draw_header(App *app, GpGraphics *g, const Layout *l)
         swprintf(info, 192, L"%d 种符号 · 平均码长 %.2f bit · 全程无损",
                  app->tree.used_count, (double)app->tree.avg_code_len);
     } else {
-        wcsncpy(info, L"把文件压缩得更小，同时保证每一个字节都能原样还原。", 191);
+        wcsncpy(info, L"为文件生成可逐字节无损还原的 .huf 归档。", 191);
     }
-    max_text_w = l->content_right - l->content_x - 250.0f;
+    max_text_w = l->content_right - l->content_x -
+                 ((app->workbench || !app->tree_valid) ? 305.0f : 250.0f);
     if (max_text_w < 200.0f)
         max_text_w = 200.0f;
     ui_text(&app->ui, g, info,
@@ -388,6 +364,9 @@ static void draw_header(App *app, GpGraphics *g, const Layout *l)
 
     status = ui_rect(l->content_right - 184.0f,
                      l->title_y + (l->compact ? 2.0f : 8.0f), 184.0f, 30.0f);
+    if (app->workbench || !app->tree_valid)
+        draw_text_button(app, g, ui_rect(status.X - 111.0f, status.Y, 100.0f, 30.0f),
+                         L"体验示例", HIT_SAMPLE);
     ui_fill_round(g, status, 15.0f, C_GREEN_SOFT);
     ui_stroke_round(g, status, 15.0f, with_alpha(C_GREEN, 40), 1.0f);
     ui_circle(g, status.X + 16.0f, status.Y + 15.0f, 4.0f, C_GREEN);
@@ -555,162 +534,6 @@ static void draw_tabs(App *app, GpGraphics *g, const Layout *l)
 }
 
 /* ------------------------------------------------------------------------- */
-/* Welcome                                                                   */
-/* ------------------------------------------------------------------------- */
-
-/* 四角星装饰，用在欢迎页和分析卡片里，纯装饰不参与布局。 */
-static void draw_sparkle(GpGraphics *g, float x, float y, float size, ARGB color)
-{
-    ui_line(g, x - size, y, x + size, y, color, 1.5f);
-    ui_line(g, x, y - size, x, y + size, color, 1.5f);
-}
-
-/* 欢迎页右侧插画：同心圆 + 哈夫曼树示意 + 少量节点，全部用 GDI+ 现画，
- * 不依赖任何图片资源，所以复制文件夹即可运行。 */
-static void draw_welcome_art(App *app, GpGraphics *g, RectF card)
-{
-    float cx = card.X + card.Width * 0.5f;
-    float top = card.Y + 54.0f;
-    float stage_w = 300.0f;
-    float sx = cx - stage_w * 0.5f;
-    RectF doc, code;
-    int i;
-
-    ui_circle(g, cx, top + 72.0f, 76.0f, ui_rgba(172, 87, 66, 10));
-    ui_circle_stroke(g, cx, top + 72.0f, 96.0f, ui_rgba(172, 87, 66, 9), 1.0f);
-    draw_sparkle(g, sx + 22.0f, top + 34.0f, 4.0f, ui_rgba(189, 125, 68, 120));
-    draw_sparkle(g, sx + stage_w - 18.0f, top + 96.0f, 3.5f,
-                 ui_rgba(214, 163, 98, 120));
-
-    ui_fill_round(g, ui_rect(sx + 56.0f, top + 36.0f, 84.0f, 100.0f), 13.0f,
-                  UI_RGB(246, 245, 244));
-    ui_fill_round(g, ui_rect(sx + 62.0f, top + 31.0f, 84.0f, 100.0f), 13.0f,
-                  UI_RGB(249, 248, 247));
-    doc = ui_rect(sx + 68.0f, top + 25.0f, 84.0f, 102.0f);
-    ui_shadow(g, doc, 12.0f, 20, 5.0f);
-    ui_fill_round(g, doc, 12.0f, C_SURFACE);
-    ui_stroke_round(g, doc, 12.0f, UI_RGB(224, 220, 216), 1.0f);
-    ui_fill_round(g, ui_rect(doc.X + 13.0f, doc.Y + 13.0f, 22.0f, 22.0f), 7.0f,
-                  C_PRIMARY_SOFT);
-    ui_icon(&app->ui, g, ICON_FILE,
-            ui_rect(doc.X + 17.0f, doc.Y + 17.0f, 14.0f, 14.0f), C_PRIMARY, 1.4f);
-    for (i = 0; i < 4; ++i) {
-        float w = i == 3 ? 30.0f : (i == 1 ? 46.0f : 54.0f);
-        ui_fill_round(g, ui_rect(doc.X + 14.0f, doc.Y + 48.0f + i * 11.0f, w, 4.0f),
-                      2.0f, UI_RGB(226, 222, 217));
-    }
-    ui_fill_round(g, ui_rect(doc.X + 14.0f, doc.Y + 86.0f, 24.0f, 4.0f), 2.0f,
-                  UI_RGB(238, 205, 184));
-
-    code = ui_rect(sx + 208.0f, top + 34.0f, 74.0f, 82.0f);
-    ui_shadow(g, code, 16.0f, 40, 6.0f);
-    ui_fill_gradient(g, code, 16.0f, UI_RGB(189, 125, 68), UI_RGB(150, 66, 46), 1);
-    ui_icon(&app->ui, g, ICON_TREE,
-            ui_rect(code.X + 22.0f, code.Y + 17.0f, 30.0f, 30.0f),
-            UI_RGB(255, 255, 255), 1.7f);
-    ui_text(&app->ui, g, L"HUF",
-            ui_rect(code.X, code.Y + 54.0f, code.Width, 16.0f),
-            app->ui.f9b, ui_rgba(248, 247, 247, 210), UI_ALIGN_CENTER);
-    ui_circle(g, code.X + code.Width - 8.0f, code.Y + 8.0f, 10.0f,
-              ui_rgba(58, 124, 92, 220));
-    app_ui_draw_checkmark(g, code.X + code.Width - 8.0f, code.Y + 8.0f,
-                          9.0f, UI_RGB(255, 255, 255), 1.5f);
-
-    for (i = 0; i < 3; ++i) {
-        RectF bit = ui_rect(sx + 157.0f + i * 17.0f, top + 68.0f, 14.0f, 16.0f);
-        ui_shadow(g, bit, 5.0f, 14, 2.0f);
-        ui_fill_round(g, bit, 5.0f, C_SURFACE);
-        ui_text(&app->ui, g, i == 1 ? L"1" : L"0", bit, app->ui.mono10,
-                C_PRIMARY, UI_ALIGN_CENTER);
-    }
-}
-
-/* 欢迎页的特性小胶囊，x 是游标，画完把 x 往后推，实现自动换行排布。 */
-static void draw_feature_chip(App *app, GpGraphics *g, float *x, float y,
-                              const wchar_t *text)
-{
-    float tw = ui_text_width(&app->ui, g, text, app->ui.f10);
-    float w = tw + 34.0f;
-    RectF r = ui_rect(*x, y, w, 26.0f);
-    ui_fill_round(g, r, 13.0f, UI_RGB(250, 250, 249));
-    ui_stroke_round(g, r, 13.0f, UI_RGB(246, 245, 244), 1.0f);
-    ui_circle(g, r.X + 13.0f, r.Y + 13.0f, 6.0f, C_GREEN_SOFT);
-    app_ui_draw_checkmark(g, r.X + 13.0f, r.Y + 13.0f, 7.0f, C_GREEN, 1.2f);
-    ui_text(&app->ui, g, text,
-            ui_rect(r.X + 23.0f, r.Y, tw + 4.0f, r.Height),
-            app->ui.f10, UI_RGB(99, 93, 87), UI_ALIGN_LEFT);
-    *x += w + 10.0f;
-}
-
-/* 旧版欢迎卡片（当前未调用，保留）。 */
-static void draw_welcome(App *app, GpGraphics *g, const Layout *l)
-{
-    RectF card = ui_rect(l->content_x, l->file_y, l->content_w,
-                         (float)app->height - l->file_y - 20.0f);
-    float cx = card.X + card.Width * 0.5f;
-    float start = card.Y + (card.Height - 386.0f) * 0.5f;
-    float title_y, sub_y, btn_y, hint_y, chip_y;
-    RectF btn;
-    float chip_x;
-
-    if (start < card.Y + 22.0f)
-        start = card.Y + 22.0f;
-    ui_card(g, card, 20.0f);
-    draw_welcome_art(app, g, ui_rect(card.X, start - 40.0f, card.Width, 170.0f));
-
-    title_y = start + 170.0f;
-    sub_y = title_y + 43.0f;
-    btn_y = sub_y + 58.0f;
-    hint_y = btn_y + 54.0f;
-    chip_y = hint_y + 64.0f;
-
-    ui_text(&app->ui, g, L"把文件交给哈夫曼",
-            ui_rect(cx - 300.0f, title_y, 600.0f, 38.0f),
-            app->ui.f24b, C_INK, UI_ALIGN_CENTER);
-    ui_text_wrap(&app->ui, g,
-                 L"统计每个字节出现的频率，构建带权路径最短的二叉树，"
-                 L"用更短的编码表示更常见的数据。",
-                 ui_rect(cx - 260.0f, sub_y, 520.0f, 44.0f),
-                 app->ui.f11, UI_RGB(127, 121, 116), 1);
-
-    btn = ui_rect(cx - 145.0f, btn_y, 140.0f, 42.0f);
-    draw_button(app, g, btn, L"选择文件", ICON_FOLDER, BTN_PRIMARY, 1, HIT_OPEN);
-    btn = ui_rect(cx + 5.0f, btn_y, 132.0f, 42.0f);
-    draw_button(app, g, btn, L"载入示例", ICON_SPARK, BTN_SECONDARY, 1,
-                HIT_SAMPLE);
-    {
-        int dh = app->hover == HIT_DROP;
-        RectF drop = ui_rect(cx - 220.0f, hint_y, 440.0f, 50.0f);
-        ARGB edge = dh ? C_PRIMARY : ui_rgba(203, 128, 92, 170);
-        ui_fill_round(g, drop, 12.0f,
-                      dh ? C_PRIMARY_SOFT : ui_rgba(172, 87, 66, 7));
-        ui_stroke_round_dashed(g, drop, 12.0f, edge, 1.3f);
-        ui_icon(&app->ui, g, ICON_FOLDER,
-                ui_rect(drop.X + 18.0f, drop.Y + 15.0f, 20.0f, 20.0f),
-                C_PRIMARY, 1.7f);
-        ui_text(&app->ui, g, L"拖入文件到这里",
-                ui_rect(drop.X + 50.0f, drop.Y + 7.0f, 280.0f, 18.0f),
-                app->ui.f10b, dh ? C_PRIMARY : C_INK_SOFT, UI_ALIGN_LEFT);
-        ui_text(&app->ui, g, L"也可拖到窗口任意位置，支持 .huf 与任意文件",
-                ui_rect(drop.X + 50.0f, drop.Y + 25.0f, 370.0f, 16.0f),
-                app->ui.f10, C_FAINT, UI_ALIGN_LEFT);
-        app_hit_add(app, HIT_DROP, drop);
-    }
-
-    if (card.Height > 540.0f) {
-        chip_x = cx - 176.0f;
-        draw_feature_chip(app, g, &chip_x, chip_y, L"完全离线");
-        draw_feature_chip(app, g, &chip_x, chip_y, L"CRC32 校验");
-        draw_feature_chip(app, g, &chip_x, chip_y, L"树与码表可视化");
-    }
-
-    ui_text(&app->ui, g,
-            L"支持任意文件 · 单文件最大 256 MB · 输出 .huf 归档",
-            ui_rect(cx - 300.0f, card.Y + card.Height - 38.0f, 600.0f, 16.0f),
-            app->ui.f9b, C_FAINT, UI_ALIGN_CENTER);
-}
-
-/* ------------------------------------------------------------------------- */
 /* Workbench: two explicit drop tasks                                        */
 /* ------------------------------------------------------------------------- */
 
@@ -746,7 +569,7 @@ static void draw_task_card(App *app, GpGraphics *g, RectF card, int decompress)
     const wchar_t *title = decompress ? L"解压归档" : L"压缩文件";
     const wchar_t *subtitle =
         decompress ? L"还原 .huf 文件，校验 CRC32 后保存原始数据。"
-                   : L"把任意文件压成更小的 .huf 归档，逐字节无损还原。";
+                   : L"将文件压成 .huf 归档，可预览实际节省的空间。";
     const wchar_t *cta = decompress ? L"选择归档" : L"选择文件";
 
     app->r_drop_compress = decompress ? app->r_drop_compress : card;
@@ -1301,6 +1124,7 @@ void app_ui_render(App *app, GpGraphics *g)
     GdipGraphicsClear(g, C_BG);
 
     app_hit_clear(app);
+    app->r_tree_canvas = ui_rect(0, 0, 0, 0);
     if (app->about) {
         draw_about_page(app, g);
         if (app->toast_on && app->modal == 0)
@@ -1308,22 +1132,29 @@ void app_ui_render(App *app, GpGraphics *g)
         return;
     }
 
-    draw_sidebar(app, g, &l);
-    draw_header(app, g, &l);
-
-    if (app->workbench || !app->tree_valid) {
-        draw_workbench(app, g, &l);
+    if (app->tree_presentation && app->tab == 1 && app->tree_valid) {
+        GdipGraphicsClear(g, UI_RGB(5, 8, 20));
+        app_tree_draw(app, g, ui_rect(10, 10, (float)app->width - 20,
+                                     (float)app->height - 20));
     } else {
-        app->r_content = ui_rect(l.content_x, l.content_y, l.content_w,
-                                 l.content_bottom - l.content_y);
-        draw_file_card(app, g, &l);
-        draw_tabs(app, g, &l);
-        if (app->tab == 0)
-            draw_overview(app, g, &l);
-        else if (app->tab == 1)
-            draw_tree_tab(app, g, &l);
-        else
-            draw_table_tab(app, g, &l);
+        draw_sidebar(app, g, &l);
+        draw_header(app, g, &l);
+
+        if (app->workbench || !app->tree_valid) {
+            draw_workbench(app, g, &l);
+        } else {
+            app->r_content = ui_rect(l.content_x, l.content_y, l.content_w,
+                                     l.content_bottom - l.content_y);
+            draw_file_card(app, g, &l);
+            draw_tabs(app, g, &l);
+            if (app->tab == 0)
+                draw_overview(app, g, &l);
+            else if (app->tab == 1)
+                draw_tree_tab(app, g, &l);
+            else
+                draw_table_tab(app, g, &l);
+        }
+
     }
 
     if (app->toast_on && app->modal == 0)
@@ -1352,7 +1183,9 @@ int app_ui_cursor(App *app)
     }
     if (app->hover != HIT_NONE)
         return 32649;
-    if (app->tab == 1 && app->tree_valid &&
+    if (app->tree_dragging == 2)
+        return 32646; /* SIZEALL */
+    if (app->tab == 1 && app->tree_node_count > 0 &&
         ui_contains(app->r_tree_canvas, app->mouse_x, app->mouse_y))
         return app->tree_hover >= 0 ? 32649 : 32646; /* HAND / SIZEALL */
     if (app->tab == 2 && app->table_count > app->table_visible &&
@@ -1381,519 +1214,11 @@ int app_cursor(App *app)
 /* Tree view                                                                 */
 /* ------------------------------------------------------------------------- */
 
-/* 把编码整数展开成 0/1 字符串（与 app.c 里的 code_text 同义，供绘制使用）。 */
-static void ui_code_text(uint64_t code, int length, wchar_t *out, size_t count)
-{
-    int i;
-    if (count == 0)
-        return;
-    if (length <= 0) {
-        wcsncpy(out, L"-", count - 1);
-        out[count - 1] = 0;
-        return;
-    }
-    if ((size_t)length + 1 > count)
-        length = (int)count - 1;
-    for (i = 0; i < length; ++i)
-        out[i] = ((code >> (length - 1 - i)) & 1ull) ? L'1' : L'0';
-    out[length] = 0;
-}
-
-/* Compact leaf label for the fitted tree: quote-free and short enough to sit
- * under a leaf without touching its neighbour. */
-static void tree_byte_label(unsigned char byte, wchar_t *out, size_t count)
-{
-    if (count == 0)
-        return;
-    if (byte >= 33 && byte <= 126) {
-        out[0] = (wchar_t)byte;
-        out[1] = 0;
-        return;
-    }
-    switch (byte) {
-    case 0:  wcsncpy(out, L"NUL", count); break;
-    case 9:  wcsncpy(out, L"TAB", count); break;
-    case 10: wcsncpy(out, L"LF", count); break;
-    case 13: wcsncpy(out, L"CR", count); break;
-    case 32: wcsncpy(out, L"SP", count); break;
-    default: swprintf(out, count, L"%02X", (unsigned)byte); break;
-    }
-    out[count - 1] = 0;
-}
-
-#define TREE_RING_RX 410.0f
-#define TREE_RING_RY 182.0f
-
-/* 树枝颜色：树根偏深（146,62,42），叶子偏亮（196,116,44），
- * 越深的分支 alpha 越高，形成层次；alpha 参数由调用方传入。 */
-static ARGB tree_edge_color(int depth, int max_depth, int alpha)
-{
-    float t = max_depth > 0 ? (float)depth / (float)max_depth : 0.0f;
-    int r, g, b;
-    if (t < 0.0f) t = 0.0f;
-    if (t > 1.0f) t = 1.0f;
-    /* 由根部陶土红渐变到叶端的深琥珀：浅色画布上要压暗，才撑得住细节。 */
-    r = (int)(146.0f + (196.0f - 146.0f) * t);
-    g = (int)(62.0f + (116.0f - 62.0f) * t);
-    b = (int)(42.0f + (44.0f - 42.0f) * t);
-    return ui_rgba(r, g, b, alpha);
-}
-
-/* 从父节点到子节点画一条带弯曲的枝干：控制点取两极坐标的中点偏移，
- * 让放射状的树看起来更柔和。 */
-static void tree_curve(App *app, float cx, float cy,
-                       float x1, float y1, float x2, float y2,
-                       float *c1x, float *c1y, float *c2x, float *c2y){
-    float ax = atan2f((y1 - cy) / TREE_RING_RY, (x1 - cx) / TREE_RING_RX);
-    float bx = atan2f((y2 - cy) / TREE_RING_RY, (x2 - cx) / TREE_RING_RX);
-    float d = bx - ax;
-    float r1 = hypotf((x1 - cx) / TREE_RING_RX, (y1 - cy) / TREE_RING_RY);
-    float r2 = hypotf((x2 - cx) / TREE_RING_RX, (y2 - cy) / TREE_RING_RY);
-    float t1 = 0.38f, t2 = 0.74f;
-    float a1, a2, rr1, rr2;
-
-    while (d > 3.14159265f)
-        d -= 6.28318531f;
-    while (d < -3.14159265f)
-        d += 6.28318531f;
-    if (r1 < 0.02f) {
-        *c1x = x1 + (x2 - x1) * 0.38f;
-        *c1y = y1 + (y2 - y1) * 0.38f;
-        *c2x = x1 + (x2 - x1) * 0.74f;
-        *c2y = y1 + (y2 - y1) * 0.74f;
-        return;
-    }
-    a1 = ax + d * t1;
-    a2 = ax + d * t2;
-    rr1 = (r1 + (r2 - r1) * t1) * app->tree_scale;
-    rr2 = (r1 + (r2 - r1) * t2) * app->tree_scale;
-    *c1x = cx + cosf(a1) * TREE_RING_RX * rr1;
-    *c1y = cy + sinf(a1) * TREE_RING_RY * rr1;
-    *c2x = cx + cosf(a2) * TREE_RING_RX * rr2;
-    *c2y = cy + sinf(a2) * TREE_RING_RY * rr2;
-}
-
-/* 世界坐标 -> 屏幕坐标（比例 + 平移 + 视口原点偏移）。 */
-static void tree_screen(App *app, int index, float *sx, float *sy)
-{
-    float cx = app->r_tree_canvas.X + app->r_tree_canvas.Width * 0.5f;
-    float cy = app->r_tree_canvas.Y + app->r_tree_canvas.Height * 0.5f;
-    *sx = cx + app->tree_pan_x +
-          (app->tree_pos[index].x - app->tree_world_cx) * app->tree_scale;
-    *sy = cy + app->tree_pan_y +
-          (app->tree_pos[index].y - app->tree_world_cy) * app->tree_scale;
-}
-
-/* 哈夫曼树页：工具栏（−/100%/+/适应画布）、统计胶囊、
- * 画布（网格点、同心圆、放射辅助线、枝干、节点、叶子标签）和底部提示。
- *
- * 绘制顺序很关键：先铺网格和参考线，再画密集的底层枝干，然后画真实枝干，
- * 最后画节点和标签，保证文字和圆点永远在最上层。
- * 悬停叶子时会把路径高亮并弹出“字节 = 编码”的标签。 */
 static void draw_tree_tab(App *app, GpGraphics *g, const Layout *l)
 {
-    RectF card = ui_rect(l->content_x, l->content_y, l->content_w,
-                         l->content_bottom - l->content_y);
-    RectF canvas, footer;
-    RectF b_minus, b_plus, b_fit;
-    float cx, cy, pad = 42.0f, fit_w, fit_h, zoom_pct;
-    int i, compact = 1, dense = 0;
-    unsigned char *hl = NULL;
-    unsigned char hot[256], soft[256];
-
-    app->r_content = card;
-    ui_card(g, card, CARD_RADIUS);
-    ui_text(&app->ui, g, L"哈夫曼树",
-            ui_rect(card.X + 20.0f, card.Y + 14.0f, 200.0f, 22.0f),
-            app->ui.f17b, C_INK, UI_ALIGN_LEFT);
-    if (app->is_archive) {
-        ui_text(&app->ui, g, L"这不是压缩前的那棵树，但用同一组码长重建后完全等价",
-                ui_rect(card.X + 20.0f, card.Y + 39.0f, card.Width - 280.0f, 16.0f),
-                app->ui.f10, C_MUTED, UI_ALIGN_LEFT);
-    } else {
-        ui_text(&app->ui, g, L"以根为中心向外舒展，外圈是字节叶子；悬停叶子查看编码",
-                ui_rect(card.X + 20.0f, card.Y + 39.0f, card.Width - 280.0f, 16.0f),
-                app->ui.f10, C_MUTED, UI_ALIGN_LEFT);
-    }
-
-    b_fit = ui_rect(card.X + card.Width - 88.0f, card.Y + 14.0f, 68.0f, 30.0f);
-    b_plus = ui_rect(b_fit.X - 36.0f, card.Y + 14.0f, 28.0f, 30.0f);
-    b_minus = ui_rect(b_plus.X - 84.0f, card.Y + 14.0f, 28.0f, 30.0f);
-    {
-        float group_l = b_minus.X - 6.0f;
-        float group_r = b_fit.X + b_fit.Width + 6.0f;
-        RectF group = ui_rect(group_l, card.Y + 9.0f, group_r - group_l, 40.0f);
-        ui_fill_round(g, group, 10.0f, UI_RGB(252, 251, 251));
-        ui_stroke_round(g, group, 10.0f, UI_RGB(245, 245, 243), 1.0f);
-    }
-    draw_icon_button(app, g, b_minus, ICON_MINUS, HIT_TREE_ZOOM_OUT, 0);
-    zoom_pct = app->tree_fit_scale > 0.001f
-                   ? app->tree_scale / app->tree_fit_scale * 100.0f
-                   : 100.0f;
-    if (zoom_pct < 1.0f) zoom_pct = 1.0f;
-    {
-        wchar_t zoom[24];
-        swprintf(zoom, 24, L"%.0f%%", zoom_pct);
-        ui_text(&app->ui, g, zoom,
-                ui_rect(b_minus.X + b_minus.Width, b_minus.Y, 48.0f,
-                        b_minus.Height),
-                app->ui.f9b, C_INK_SOFT, UI_ALIGN_CENTER);
-    }
-    draw_icon_button(app, g, b_plus, ICON_PLUS, HIT_TREE_ZOOM_IN, 0);
-    draw_text_button(app, g, b_fit, L"自适应", HIT_TREE_FIT);
-
-    canvas = ui_rect(card.X + 14.0f, card.Y + 62.0f, card.Width - 28.0f,
-                     card.Height - 62.0f - 32.0f);
-    app->r_tree_canvas = canvas;
-    footer = ui_rect(card.X + 18.0f, canvas.Y + canvas.Height + 4.0f,
-                     card.Width - 36.0f, 22.0f);
-    ui_fill_gradient(g, canvas, 12.0f, C_TECH_BG, C_TECH_BG_2, 0);
-    ui_stroke_round(g, canvas, 12.0f, ui_rgba(232, 216, 199, 255), 1.0f);
-    ui_clip_round(g, canvas, 12.0f);
-
-    for (float gx = canvas.X + 10.0f; gx < canvas.X + canvas.Width;
-         gx += 22.0f) {
-        for (float gy = canvas.Y + 10.0f; gy < canvas.Y + canvas.Height;
-             gy += 22.0f)
-            ui_circle(g, gx, gy, 0.6f, ui_rgba(168, 150, 132, 70));
-    }
-    {
-        ui_circle(g, canvas.X + canvas.Width * 0.5f,
-                  canvas.Y + canvas.Height * 0.5f, 190.0f,
-                  ui_rgba(181, 82, 57, 16));
-        ui_circle(g, canvas.X + canvas.Width * 0.5f,
-                  canvas.Y + canvas.Height * 0.5f, 118.0f,
-                  ui_rgba(224, 164, 88, 16));
-    }
-
-    if (app->tree_pos != NULL && app->tree_pos_count > 0) {
-        if (app->tree_fit || app->tree_scale <= 0.0f) {
-            fit_w = app->tree_world_w > 1.0f ? app->tree_world_w : 1.0f;
-            fit_h = app->tree_world_h > 1.0f ? app->tree_world_h : 1.0f;
-            app->tree_scale = ui_min((canvas.Width - pad * 2.0f) / fit_w,
-                                     (canvas.Height - pad * 2.0f) / fit_h);
-            if (app->tree_pos_count == 1)
-                app->tree_scale = 1.0f;
-            app->tree_scale = ui_clamp(app->tree_scale, 0.02f, 1.25f);
-            app->tree_fit_scale = app->tree_scale;
-            app->tree_pan_x = 0;
-            app->tree_pan_y = 0;
-            app->tree_fit = 0;
-        }
-        {
-            int root_idx = (int)(app->tree.root - app->tree.nodes);
-            float zoom_rel = app->tree_fit_scale > 0.001f
-                                 ? app->tree_scale / app->tree_fit_scale
-                                 : 1.0f;
-            tree_screen(app, root_idx, &cx, &cy);
-            compact = zoom_rel < 1.35f;
-            dense = app->tree.used_count > 24;
-        }
-
-        hl = (unsigned char *)calloc((size_t)app->tree.node_count, 1);
-        memset(hot, 0, sizeof(hot));
-        memset(soft, 0, sizeof(soft));
-        for (i = 0; i < app->table_count && i < 5; ++i)
-            hot[(unsigned char)app->table_order[i]] = 1;
-        if (app->tree.used_count <= 60) {
-            for (i = 5; i < app->table_count && i < 10; ++i)
-                soft[(unsigned char)app->table_order[i]] = 1;
-        }
-        if (app->tree_hover >= 0 && hl != NULL) {
-            int idx = app->tree_hover;
-            while (idx >= 0) {
-                hl[idx] = 1;
-                if (app->tree.nodes[idx].parent == NULL)
-                    break;
-                idx = (int)(app->tree.nodes[idx].parent - app->tree.nodes);
-            }
-        }
-
-        {
-            GpPen *ring = NULL;
-            int k;
-            for (k = 0; k < 12; ++k) {
-                float a = 6.28318531f * (float)k / 12.0f;
-                ui_line(g, cx, cy,
-                        cx + cosf(a) * TREE_RING_RX * app->tree_scale * 0.94f,
-                        cy + sinf(a) * TREE_RING_RY * app->tree_scale * 0.94f,
-                        ui_rgba(150, 124, 100, 62), 0.8f);
-            }
-            if (GdipCreatePen1(ui_rgba(199, 124, 58, 85), 1.0f, UnitPixel,
-                               &ring) == Ok) {
-                for (k = 0; k < 5; ++k) {
-                    float rf = 0.18f + 0.18f * (float)k;
-                    float rx = TREE_RING_RX * app->tree_scale * rf;
-                    float ry = TREE_RING_RY * app->tree_scale * rf;
-                    GdipDrawEllipse(g, ring, cx - rx, cy - ry, rx * 2.0f,
-                                    ry * 2.0f);
-                }
-                GdipDeletePen(ring);
-            }
-            if (GdipCreatePen1(ui_rgba(181, 82, 57, 105), 1.2f, UnitPixel,
-                               &ring) == Ok) {
-                float rx = TREE_RING_RX * app->tree_scale * 0.94f;
-                float ry = TREE_RING_RY * app->tree_scale * 0.94f;
-                GdipDrawEllipse(g, ring, cx - rx, cy - ry, rx * 2.0f,
-                                ry * 2.0f);
-                GdipDeletePen(ring);
-            }
-        }
-
-        {
-            GpPen *pen = NULL;
-            if (GdipCreatePen1(ui_rgba(190, 130, 70, dense ? 10 : 20),
-                               4.2f, UnitPixel, &pen) == Ok) {
-                for (i = 0; i < app->tree.node_count; ++i) {
-                    HufNode *node = &app->tree.nodes[i];
-                    float x1, y1, x2, y2, c1x, c1y, c2x, c2y;
-                    if (node->parent == NULL)
-                        continue;
-                    tree_screen(app, i, &x2, &y2);
-                    tree_screen(app, (int)(node->parent - app->tree.nodes),
-                                &x1, &y1);
-                    tree_curve(app, cx, cy, x1, y1, x2, y2,
-                               &c1x, &c1y, &c2x, &c2y);
-                    GdipDrawBezier(g, pen, x1, y1, c1x, c1y, c2x, c2y, x2, y2);
-                }
-                GdipDeletePen(pen);
-            }
-
-            for (i = 0; i < app->tree.node_count; ++i) {
-                HufNode *node = &app->tree.nodes[i];
-                float x1, y1, x2, y2, c1x, c1y, c2x, c2y;
-                ARGB col;
-                if (node->parent == NULL)
-                    continue;
-                if (hl != NULL && hl[i] &&
-                    hl[(int)(node->parent - app->tree.nodes)])
-                    continue;
-                tree_screen(app, i, &x2, &y2);
-                tree_screen(app, (int)(node->parent - app->tree.nodes),
-                            &x1, &y1);
-                tree_curve(app, cx, cy, x1, y1, x2, y2,
-                           &c1x, &c1y, &c2x, &c2y);
-                col = tree_edge_color(node->depth, app->tree.max_depth,
-                                      244 + (int)(11.0f *
-                                             (1.0f - (float)node->depth /
-                                                      (float)app->tree.max_depth)));
-                if (GdipCreatePen1(col, compact ? 1.2f : 1.6f, UnitPixel,
-                                   &pen) == Ok) {
-                    GdipDrawBezier(g, pen, x1, y1, c1x, c1y, c2x, c2y, x2, y2);
-                    GdipDeletePen(pen);
-                }
-            }
-
-            for (i = 0; i < app->tree.node_count; ++i) {
-                HufNode *node = &app->tree.nodes[i];
-                float x1, y1, x2, y2, c1x, c1y, c2x, c2y;
-                GpPen *pen = NULL;
-                if (node->parent == NULL || hl == NULL || !hl[i] ||
-                    !hl[(int)(node->parent - app->tree.nodes)])
-                    continue;
-                tree_screen(app, i, &x2, &y2);
-                tree_screen(app, (int)(node->parent - app->tree.nodes), &x1, &y1);
-                tree_curve(app, cx, cy, x1, y1, x2, y2,
-                           &c1x, &c1y, &c2x, &c2y);
-                if (GdipCreatePen1(ui_rgba(224, 164, 88, 80), 9.0f, UnitPixel,
-                                   &pen) == Ok) {
-                    GdipDrawBezier(g, pen, x1, y1, c1x, c1y, c2x, c2y, x2, y2);
-                    GdipDeletePen(pen);
-                }
-                if (GdipCreatePen1(C_TECH_CYAN, 2.6f, UnitPixel, &pen) == Ok) {
-                    GdipDrawBezier(g, pen, x1, y1, c1x, c1y, c2x, c2y, x2, y2);
-                    GdipDeletePen(pen);
-                }
-            }
-        }
-
-        for (i = 0; i < app->tree.node_count; ++i) {
-            HufNode *node = &app->tree.nodes[i];
-            float x, y, ux = 0.0f, uy = 1.0f, ul, persp;
-            int is_leaf = node->symbol >= 0;
-            int on_path = hl != NULL && hl[i];
-            int is_root = node->parent == NULL;
-            int is_hot = is_leaf && hot[(unsigned char)node->symbol];
-            int is_soft = is_leaf && soft[(unsigned char)node->symbol];
-            tree_screen(app, i, &x, &y);
-
-            ul = sqrtf((x - cx) / TREE_RING_RX * ((x - cx) / TREE_RING_RX) +
-                       (y - cy) / TREE_RING_RY * ((y - cy) / TREE_RING_RY));
-            if (ul > 0.0001f) {
-                ux = (x - cx) / TREE_RING_RX / ul;
-                uy = (y - cy) / TREE_RING_RY / ul;
-            }
-            persp = 0.88f +
-                    0.24f * (((y - cy) / (canvas.Height * 0.5f)) + 1.0f) * 0.5f;
-            persp = ui_clamp(persp, 0.82f, 1.16f);
-
-            if (!is_leaf) {
-                float rad = (is_root ? 6.6f : (compact ? 2.5f : 3.8f)) * persp;
-                ARGB core = is_root ? C_TECH_INDIGO
-                                    : tree_edge_color(node->depth,
-                                                      app->tree.max_depth,
-                                                      220);
-                ui_circle(g, x + 1.6f, y + 2.6f, rad * 1.15f,
-                          ui_rgba(120, 95, 75, 60));
-                ui_circle(g, x, y, rad + 4.5f, with_alpha(core, 20));
-                if (is_root) {
-                    ui_circle(g, x, y, 21.0f, ui_rgba(181, 82, 57, 22));
-                    ui_circle_stroke(g, x, y, 14.0f,
-                                     ui_rgba(199, 124, 58, 120), 1.0f);
-                    ui_circle_stroke(g, x, y, 9.5f,
-                                     ui_rgba(181, 82, 57, 160), 1.0f);
-                }
-                ui_circle(g, x, y, rad, core);
-                ui_circle_stroke(g, x, y, rad,
-                                 ui_rgba(255, 252, 247, 230), 0.9f);
-                ui_circle(g, x - rad * 0.28f, y - rad * 0.30f,
-                          rad * 0.34f, ui_rgba(255, 255, 255, 210));
-                if (is_root) {
-                    RectF rb = ui_rect(x - 18.0f, y + 13.0f, 36.0f, 18.0f);
-                    ui_fill_round(g, rb, 9.0f, ui_rgba(255, 253, 249, 245));
-                    ui_stroke_round(g, rb, 9.0f,
-                                    ui_rgba(199, 124, 58, 130), 1.0f);
-                    ui_text(&app->ui, g, L"根", rb, app->ui.f9b, C_TECH_CYAN,
-                            UI_ALIGN_CENTER);
-                }
-            } else if (compact && dense && !is_hot && !is_soft && !on_path) {
-                ui_circle(g, x + 1.2f, y + 2.0f, 2.2f, ui_rgba(120, 95, 75, 55));
-                ui_circle(g, x, y, 4.3f, ui_rgba(199, 124, 58, 45));
-                ui_circle(g, x, y, 2.7f, ui_rgba(255, 252, 247, 250));
-                ui_circle(g, x, y, 1.5f, ui_rgba(150, 96, 70, 240));
-            } else {
-                wchar_t label[24];
-                RectF lb;
-                float bw = compact ? (is_hot ? 40.0f : 36.0f) : 42.0f;
-                float bh = compact ? 14.0f : 18.0f;
-                float lx, ly;
-                ARGB core = on_path || is_hot
-                                ? C_TECH_CYAN
-                                : (is_soft ? UI_RGB(199, 124, 58)
-                                           : UI_RGB(150, 96, 70));
-                tree_byte_label((unsigned char)node->symbol, label, 24);
-
-                ui_circle(g, x + 1.2f, y + 2.1f, 3.6f, ui_rgba(120, 95, 75, 55));
-                if (is_hot || on_path)
-                    ui_circle(g, x, y, 11.0f, ui_rgba(224, 164, 88, 70));
-                else if (is_soft)
-                    ui_circle(g, x, y, 8.0f, ui_rgba(199, 124, 58, 50));
-                ui_circle(g, x, y, 4.7f, ui_rgba(255, 252, 247, 252));
-                ui_circle(g, x, y, on_path ? 3.4f : (is_hot ? 3.0f : 2.4f),
-                          core);
-                ui_circle(g, x - 1.1f, y - 1.2f, 0.9f,
-                          ui_rgba(255, 255, 255, 200));
-                lx = x + ux * (compact ? 15.0f : 20.0f);
-                ly = y + uy * (compact ? 15.0f : 20.0f);
-                lb = ui_rect(lx - bw * 0.5f, ly - bh * 0.5f, bw, bh);
-                if (lb.X < canvas.X + 4.0f)
-                    lb.X = canvas.X + 4.0f;
-                if (lb.X + lb.Width > canvas.X + canvas.Width - 4.0f)
-                    lb.X = canvas.X + canvas.Width - 4.0f - lb.Width;
-                if (lb.Y < canvas.Y + 52.0f)
-                    lb.Y = canvas.Y + 52.0f;
-                if (lb.Y + lb.Height > canvas.Y + canvas.Height - 4.0f)
-                    lb.Y = canvas.Y + canvas.Height - 4.0f - lb.Height;
-                if (compact) {
-                    ui_fill_round(g, lb, 4.0f, ui_rgba(255, 253, 249, 242));
-                    ui_stroke_round(g, lb, 4.0f,
-                                    is_hot || on_path
-                                        ? ui_rgba(199, 124, 58, 120)
-                                        : ui_rgba(226, 212, 197, 255),
-                                    0.8f);
-                }
-                ui_text(&app->ui, g, label, lb, app->ui.f10b,
-                        on_path || is_hot
-                            ? C_PRIMARY
-                            : (is_soft ? UI_RGB(146, 88, 54)
-                                       : UI_RGB(84, 74, 64)),
-                        UI_ALIGN_CENTER);
-            }
-        }
-        free(hl);
-        hl = NULL;
-
-        if (app->tree_hover >= 0 && app->tree_hover < app->tree_pos_count) {
-            HufNode *node = &app->tree.nodes[app->tree_hover];
-            float x, y, tx, ty;
-            wchar_t title[64], ch[32], code[80], freq[48], pct[32], line2[96];
-            RectF tip;
-            tree_screen(app, app->tree_hover, &x, &y);
-            app_byte_char((unsigned char)node->symbol, ch, 32);
-            app_format_count(node->weight, freq, 48);
-            app_format_pct((double)app->tree.codes[node->symbol].probability,
-                           pct, 32);
-            ui_code_text(app->tree.codes[node->symbol].code,
-                         app->tree.codes[node->symbol].length, code, 80);
-            swprintf(title, 64, L"字节 %ls · 0x%02X", ch, node->symbol);
-            swprintf(line2, 96, L"编码 %ls · %d bit", code,
-                     app->tree.codes[node->symbol].length);
-            tx = app->mouse_x + 16.0f;
-            ty = app->mouse_y + 16.0f;
-            if (tx + 210.0f > card.X + card.Width - 20.0f)
-                tx = app->mouse_x - 210.0f - 12.0f;
-            if (ty + 84.0f > canvas.Y + canvas.Height - 10.0f)
-                ty = app->mouse_y - 84.0f - 12.0f;
-            tip = ui_rect(tx, ty, 210.0f, 84.0f);
-            ui_shadow(g, tip, 10.0f, 36, 5.0f);
-            ui_fill_round(g, tip, 10.0f, C_SURFACE);
-            ui_stroke_round(g, tip, 10.0f, UI_RGB(227, 223, 219), 1.0f);
-            ui_fill_round(g, ui_rect(tip.X + 12.0f, tip.Y + 12.0f, 28.0f, 20.0f),
-                          5.0f, C_PRIMARY_SOFT);
-            ui_text(&app->ui, g, ch,
-                    ui_rect(tip.X + 12.0f, tip.Y + 12.0f, 28.0f, 20.0f),
-                    app->ui.mono10, C_PRIMARY, UI_ALIGN_CENTER);
-            ui_text(&app->ui, g, title,
-                    ui_rect(tip.X + 46.0f, tip.Y + 12.0f, 150.0f, 20.0f),
-                    app->ui.f10b, C_INK, UI_ALIGN_LEFT);
-            {
-                wchar_t f1[128];
-                swprintf(f1, 128, L"出现 %ls 次 · %ls", freq, pct);
-                ui_text(&app->ui, g, f1,
-                        ui_rect(tip.X + 12.0f, tip.Y + 39.0f, 190.0f, 16.0f),
-                        app->ui.f9b, C_MUTED, UI_ALIGN_LEFT);
-            }
-            ui_text(&app->ui, g, line2,
-                    ui_rect(tip.X + 12.0f, tip.Y + 58.0f, 190.0f, 16.0f),
-                    app->ui.mono10, UI_RGB(100, 94, 88), UI_ALIGN_LEFT);
-        }
-    } else {
-        ui_text(&app->ui, g, L"没有可绘制的树节点",
-                ui_rect(canvas.X, canvas.Y, canvas.Width, canvas.Height),
-                app->ui.f11, C_FAINT, UI_ALIGN_CENTER);
-    }
-    if (app->tree_pos_count > 0) {
-        wchar_t leaves[40], depth[40], rootw[48];
-        RectF p;
-        swprintf(leaves, 40, L"%d 个叶子", app->tree.used_count);
-        swprintf(depth, 40, L"树高 %d 层", app->tree.max_depth);
-        app_format_bytes((uint64_t)app->tree.total_bytes, rootw, 48);
-        p = ui_rect(canvas.X + 14.0f, canvas.Y + 12.0f, 88.0f, 26.0f);
-        draw_pill(&app->ui, g, p, leaves, app->ui.f10b,
-                  ui_rgba(255, 253, 249, 242), C_TECH_TEXT);
-        ui_stroke_round(g, p, 13.0f, ui_rgba(226, 212, 197, 255), 0.9f);
-        p = ui_rect(p.X + p.Width + 8.0f, p.Y, 92.0f, 26.0f);
-        draw_pill(&app->ui, g, p, depth, app->ui.f10b,
-                  ui_rgba(255, 253, 249, 242), C_TECH_TEXT);
-        ui_stroke_round(g, p, 13.0f, ui_rgba(226, 212, 197, 255), 0.9f);
-        p = ui_rect(p.X + p.Width + 8.0f, p.Y, 130.0f, 26.0f);
-        {
-            wchar_t root_label[64];
-            swprintf(root_label, 64, L"根权 %ls", rootw);
-            draw_pill(&app->ui, g, p, root_label, app->ui.f10b,
-                      ui_rgba(255, 253, 249, 242), C_TECH_TEXT);
-            ui_stroke_round(g, p, 13.0f, ui_rgba(226, 212, 197, 255), 0.9f);
-        }
-    }
-    GdipResetClip(g);
-
-    ui_text(&app->ui, g, L"滚轮缩放 · 拖动画布 · 悬停叶子查看编码",
-            ui_rect(footer.X, footer.Y, footer.Width - 220.0f, footer.Height),
-            app->ui.f9b, C_FAINT, UI_ALIGN_LEFT);
-    ui_text(&app->ui, g, L"路径高亮 = 该字节的编码",
-            ui_rect(footer.X + footer.Width - 220.0f, footer.Y, 220.0f,
-                    footer.Height),
-            app->ui.f9b, C_FAINT, UI_ALIGN_RIGHT);
+    app->r_content = ui_rect(l->content_x, l->content_y, l->content_w,
+                             l->content_bottom - l->content_y);
+    app_tree_draw(app, g, app->r_content);
 }
 
 /* ------------------------------------------------------------------------- */
@@ -2039,7 +1364,7 @@ static void draw_table_tab(App *app, GpGraphics *g, const Layout *l)
         app_byte_char((unsigned char)sym, char_label, 24);
         app_format_count(hc->freq, freq_text, 48);
         app_format_pct((double)hc->probability, pct, 32);
-        ui_code_text(hc->code, hc->length, code, 80);
+        app_code_text(hc->code, hc->length, code, 80);
 
         ui_fill_round(g, ui_rect(xs[0], ry + 7.0f, 40.0f, 20.0f), 5.0f,
                       UI_RGB(249, 248, 247));
@@ -2197,7 +1522,7 @@ static void draw_about_page(App *app, GpGraphics *g)
 
     /* 两枚胶囊：版本号 + 课程/班级署名（HUST光电2607班）。 */
     {
-        const wchar_t *ver = L"v1.0 正式版";
+        const wchar_t *ver = L"v2.1 正式版";
         const wchar_t *team = L"HUST光电2607班";
         float vx = margin, vy = 228.0f;
         float vw = ui_text_width(&app->ui, g, ver, app->ui.f10b) + 26.0f;
@@ -2259,7 +1584,7 @@ static void draw_about_page(App *app, GpGraphics *g)
                         ui_rect(margin, top + card_h + gap, card_w, card_h), 3,
                         L"技术实现",
                         L"C11 + Win32/GDI+ 原生绘制，不依赖 EasyX、Qt 或 .NET。"
-                        L"归档只保存每符号 2 字节码长，解码端重建等价树；核心层可在"
+                        L"归档每个符号保存字节值和码长，解码端据此还原规范码；核心层可在"
                         L"无窗口环境完整测试，界面与动画全部由 GDI+ 逐帧绘制。",
                         chips3, 3);
         draw_about_card(app, g,
@@ -2273,7 +1598,7 @@ static void draw_about_page(App *app, GpGraphics *g)
     }
 
     swprintf(foot, 192,
-             L"Huffman Studio 1.0  ·  HUST光电2607班  ·  C11 / Win32 / GDI+");
+             L"Huffman Studio 2.1  ·  HUST光电2607班  ·  C11 / Win32 / GDI+");
     ui_text(&app->ui, g, foot,
             ui_rect(margin, h - 36.0f, w - margin * 2.0f - 280.0f, 18.0f),
             app->ui.f9b, C_MUTED, UI_ALIGN_LEFT);
@@ -2414,7 +1739,7 @@ static void draw_modal(App *app, GpGraphics *g)
         draw_pill(&app->ui, g,
                   ui_rect(card.X + w * 0.5f - 54.0f, card.Y + 130.0f, 108.0f,
                           22.0f),
-                  L"v1.0 正式版", app->ui.f9b, C_PRIMARY_SOFT, C_PRIMARY);
+                  L"v2.1 正式版", app->ui.f9b, C_PRIMARY_SOFT, C_PRIMARY);
         ui_text_wrap(&app->ui, g,
                      L"用 C 语言实现的哈夫曼编码器。原生 Win32 + GDI+ 界面，"
                      L"包含树形可视化、编码表、CRC32 完整性校验和压缩效果分析。",

@@ -22,6 +22,7 @@ void app_tick(App *app);
 /* 输入事件，坐标已经是逻辑像素（main.c 负责从物理像素换算）。 */
 void app_mouse_move(App *app, float x, float y);
 void app_mouse_leave(App *app);
+void app_capture_lost(App *app);
 void app_mouse_down(App *app, float x, float y);
 void app_mouse_up(App *app, float x, float y);
 void app_mouse_wheel(App *app, float x, float y, int delta);
@@ -59,6 +60,9 @@ void app_cancel_job(App *app);
 
 /* 标签页与弹层。modal: 0 关闭 / 1 原理 / 2 关于 / 3 解压完成。 */
 void app_set_tab(App *app, int tab);
+void app_select_tree_byte(App *app, int symbol);
+void app_set_tree_presentation(App *app, int enabled);
+void app_set_tree_angle(App *app, float degrees);
 void app_open_modal(App *app, int modal);
 int app_modal_open(App *app);
 

@@ -39,6 +39,10 @@ typedef enum {
     HIT_TREE_ZOOM_OUT,
     HIT_TREE_ZOOM_IN,
     HIT_TREE_FIT,
+    HIT_TREE_ORBIT,
+    HIT_TREE_PRESENT,
+    HIT_TREE_COPY,
+    HIT_TREE_CLEAR,
     HIT_COPY,
     HIT_NAV_WORKBENCH,
     HIT_NAV_PRINCIPLES,
@@ -48,7 +52,8 @@ typedef enum {
     HIT_MODAL_DONE,
     HIT_MODAL_FOLDER,
     HIT_FILE_FOLDER,
-    HIT_JOB_CANCEL
+    HIT_JOB_CANCEL,
+    HIT_TREE_SYMBOL = 1000 /* 加上字节值 */
 } HitId;
 
 /* 一个热区：id + 逻辑像素矩形。每帧清空重登记，最多 APP_MAX_HITS 个。 */
@@ -57,11 +62,19 @@ typedef struct {
     RectF rect;
 } Hit;
 
-/* 树节点的世界坐标（画布自己的一套坐标系，缩放/平移前）。 */
+#define APP_TREE_MAX_NODES (2 * HUF_MAX_SYMBOLS - 1)
+#define APP_TREE_CENTER_Y 0.455f
+
+typedef struct { float x, y, z; } TreePoint3;
+
 typedef struct {
-    float x;
-    float y;
-} TreePos;
+    TreePoint3 position;
+    PointF projected;
+    float camera_depth;
+    RectF label;
+    int parent, child[2];
+    int symbol, bit, depth;
+} TreeViewNode;
 
 struct App {
     HWND      hwnd;
@@ -141,19 +154,28 @@ struct App {
     RectF     r_drop_decompress;
 
     /* Tree view ----------------------------------------------------------- */
-    TreePos  *tree_pos;
-    int       tree_pos_count;
-    float     tree_world_cx;
-    float     tree_world_cy;
-    float     tree_world_w;
-    float     tree_world_h;
+    TreeViewNode tree_nodes[APP_TREE_MAX_NODES];
+    int       tree_node_count;
     float     tree_scale;
     float     tree_fit_scale;
     float     tree_pan_x;
     float     tree_pan_y;
     int       tree_fit;
+    float     tree_yaw;
+    float     tree_pitch;
+    float     tree_yaw_target;
+    float     tree_pitch_target;
+    float     tree_pan_target_x;
+    float     tree_pan_target_y;
+    int       tree_orbit;
+    int       tree_presentation;
+    int       tree_pan_drag;
     int       tree_hover;
-    int       tree_dragging;
+    int       tree_preview;
+    float     tree_preview_strength;
+    uint64_t  tree_hover_since;
+    int       tree_selected;
+    int       tree_dragging;    /* 0 idle, 1 pressed, 2 dragging */
     float     tree_drag_x;
     float     tree_drag_y;
 
@@ -189,7 +211,12 @@ const wchar_t *app_byte_short(unsigned char byte, wchar_t *buf, size_t count);
 const wchar_t *app_byte_char(unsigned char byte, wchar_t *buf, size_t count);
 void app_tree_zoom(App *app, float factor, float anchor_x, float anchor_y);
 void app_clipboard_table(App *app);
-int  app_tree_layout_build(App *app);
+void app_tree_layout_build(App *app);
+void app_tree_draw(App *app, GpGraphics *g, RectF area);
+void app_tree_reset_camera(App *app);
+int  app_tree_pick(const App *app, float x, float y);
+int  app_tree_find(const App *app, int symbol);
+void app_code_text(uint64_t code, int length, wchar_t *out, size_t count);
 void app_table_order_build(App *app);
 
 /* 热区登记与命中查询（app_ui.c 画的时候登记，app.c 收鼠标时查询）。 */

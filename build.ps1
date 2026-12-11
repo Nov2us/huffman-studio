@@ -11,7 +11,9 @@
 param(
     [string]$Gcc = "",
     [switch]$Test,
-    [switch]$Run
+    [switch]$Run,
+    [ValidatePattern('^[A-Za-z0-9_.-]+[.]exe$')]
+    [string]$OutputName = "huffman_studio.exe"
 )
 
 $ErrorActionPreference = "Stop"
@@ -54,7 +56,7 @@ $cflags = @(
 )
 
 Write-Host "==> compiling C sources" -ForegroundColor Cyan
-foreach ($name in @("huffman", "file_io", "ui", "app", "app_ui", "main")) {
+foreach ($name in @("huffman", "file_io", "ui", "app", "app_tree", "app_ui", "main")) {
     Write-Host "    $name.c"
     & $gcc @cflags -c "src\$name.c" -o "build\$name.o"
     if ($LASTEXITCODE -ne 0) { throw "compile failed: $name.c" }
@@ -68,14 +70,14 @@ if (-not (Test-Path "src\app.ico")) {
 & $windres -I src "src\app.rc" -O coff -o "build\app.res"
 if ($LASTEXITCODE -ne 0) { throw "resource compile failed" }
 
+$exe = Join-Path (Join-Path $root "dist") $OutputName
 Write-Host "==> linking" -ForegroundColor Cyan
 & $gcc -std=c11 -O2 -static -municode -mwindows `
-    build\huffman.o build\file_io.o build\ui.o build\app.o build\app_ui.o build\main.o `
-    build\app.res -o dist\huffman_studio.exe `
+    build\huffman.o build\file_io.o build\ui.o build\app.o build\app_tree.o build\app_ui.o build\main.o `
+    build\app.res -o $exe `
     -lgdiplus -lcomdlg32 -lshell32 -lshlwapi -ldwmapi -lole32 -luuid -lcomctl32
 if ($LASTEXITCODE -ne 0) { throw "link failed" }
 
-$exe = Join-Path $root "dist\huffman_studio.exe"
 Write-Host ("==> built {0} ({1:N0} bytes)" -f $exe, (Get-Item $exe).Length) -ForegroundColor Green
 
 if ($Test -and -not (Test-Path (Join-Path $root 'tests\test_huffman.c'))) {
@@ -102,7 +104,7 @@ if ($Test) {
     & $gcc @cflags -c tests\test_app_lazy.c -o build\test_app_lazy.o
     if ($LASTEXITCODE -ne 0) { throw "app lazy test compile failed" }
     & $gcc -std=c11 -O2 -static `
-        build\huffman.o build\file_io.o build\ui.o build\app.o build\app_ui.o `
+        build\huffman.o build\file_io.o build\ui.o build\app.o build\app_tree.o build\app_ui.o `
         build\test_app_lazy.o -o build\test_app_lazy.exe `
         -lgdiplus -lcomdlg32 -lshell32 -lshlwapi -ldwmapi -lole32 -luuid -lcomctl32
     if ($LASTEXITCODE -ne 0) { throw "app lazy test link failed" }
@@ -113,7 +115,7 @@ if ($Test) {
     & $gcc @cflags -c tests\test_app_job.c -o build\test_app_job.o
     if ($LASTEXITCODE -ne 0) { throw "app job test compile failed" }
     & $gcc -std=c11 -O2 -static `
-        build\huffman.o build\file_io.o build\ui.o build\app.o build\app_ui.o `
+        build\huffman.o build\file_io.o build\ui.o build\app.o build\app_tree.o build\app_ui.o `
         build\test_app_job.o -o build\test_app_job.exe `
         -lgdiplus -lcomdlg32 -lshell32 -lshlwapi -ldwmapi -lole32 -luuid -lcomctl32
     if ($LASTEXITCODE -ne 0) { throw "app job test link failed" }
@@ -124,7 +126,7 @@ if ($Test) {
     & $gcc @cflags -c tests\test_app_batch.c -o build\test_app_batch.o
     if ($LASTEXITCODE -ne 0) { throw "app batch test compile failed" }
     & $gcc -std=c11 -O2 -static `
-        build\huffman.o build\file_io.o build\ui.o build\app.o build\app_ui.o `
+        build\huffman.o build\file_io.o build\ui.o build\app.o build\app_tree.o build\app_ui.o `
         build\test_app_batch.o -o build\test_app_batch.exe `
         -lgdiplus -lcomdlg32 -lshell32 -lshlwapi -ldwmapi -lole32 -luuid -lcomctl32
     if ($LASTEXITCODE -ne 0) { throw "app batch test link failed" }

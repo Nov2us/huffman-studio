@@ -274,6 +274,7 @@ static void render_window(HWND hwnd)
  */
 static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 {
+    static int tracking_mouse = 0;
     switch (msg) {
     case WM_PAINT:
         render_window(hwnd);
@@ -303,17 +304,16 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         float x = (float)(short)LOWORD(lp) * 96.0f / (float)dpi;
         float y = (float)(short)HIWORD(lp) * 96.0f / (float)dpi;
         if (g_app != NULL) {
-            TRACKMOUSEEVENT tme;
             app_mouse_move(g_app, x, y);
-            tme.cbSize = sizeof(tme);
-            tme.dwFlags = TME_LEAVE;
-            tme.hwndTrack = hwnd;
-            tme.dwHoverTime = 0;
-            TrackMouseEvent(&tme);
+            if (!tracking_mouse) {
+                TRACKMOUSEEVENT tme = {sizeof(tme), TME_LEAVE, hwnd, 0};
+                tracking_mouse = TrackMouseEvent(&tme) != 0;
+            }
         }
         return 0;
     }
     case WM_MOUSELEAVE:
+        tracking_mouse = 0;
         if (g_app != NULL)
             app_mouse_leave(g_app);
         return 0;
@@ -334,6 +334,10 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
                          (float)(short)HIWORD(lp) * 96.0f / (float)dpi);
         return 0;
     }
+    case WM_CAPTURECHANGED:
+        if (g_app != NULL)
+            app_capture_lost(g_app);
+        return 0;
     case WM_MOUSEWHEEL: {
         POINT pt;
         UINT dpi = window_dpi(hwnd);
@@ -486,7 +490,7 @@ static int get_encoder_clsid(const wchar_t *mime, CLSID *clsid)
  */
 static int render_to_png(const wchar_t *path, int demo,
                          const wchar_t *open_path, int tab, int modal,
-                         int width, int height)
+                         int width, int height, int selected_byte, int present, float yaw)
 {
     GpBitmap *bitmap = NULL;
     GpGraphics *g = NULL;
@@ -526,6 +530,12 @@ static int render_to_png(const wchar_t *path, int demo,
     }
     /* 无窗口模式下没有 WM_TIMER，弹窗倒计时不会推进，截图里保留静态文案。 */
     app_set_tab(app, tab);
+    if (selected_byte >= 0)
+        app_select_tree_byte(app, selected_byte);
+    if (present)
+        app_set_tree_presentation(app, 1);
+    if (yaw >= -360.0f && yaw <= 360.0f)
+        app_set_tree_angle(app, yaw);
     if (modal > 0)
         app_open_modal(app, modal);
     render_log("render");
@@ -553,7 +563,8 @@ static int render_to_png(const wchar_t *path, int demo,
  */
 static int parse_render_args(int argc, wchar_t **argv, const wchar_t **out,
                              int *demo, const wchar_t **open_path, int *tab,
-                             int *modal, int *width, int *height)
+                             int *modal, int *width, int *height, int *selected_byte,
+                             int *present, float *yaw)
 {
     int i;
     *out = NULL;
@@ -563,6 +574,9 @@ static int parse_render_args(int argc, wchar_t **argv, const wchar_t **out,
     *modal = 0;
     *width = 1240;
     *height = 800;
+    *selected_byte = -1;
+    *present = 0;
+    *yaw = 1000.0f;
     for (i = 1; i < argc; ++i) {
         if (wcscmp(argv[i], L"--render") == 0 && i + 1 < argc) {
             *out = argv[++i];
@@ -574,6 +588,20 @@ static int parse_render_args(int argc, wchar_t **argv, const wchar_t **out,
             *tab = _wtoi(argv[++i]);
         } else if (wcscmp(argv[i], L"--modal") == 0 && i + 1 < argc) {
             *modal = _wtoi(argv[++i]);
+        } else if (wcscmp(argv[i], L"--select-byte") == 0 && i + 1 < argc) {
+            wchar_t *end;
+            const wchar_t *value = argv[++i];
+            long byte = wcstol(value, &end, 16);
+            if (end != value && *end == 0 && byte >= 0 && byte <= 255)
+                *selected_byte = (int)byte;
+        } else if (wcscmp(argv[i], L"--present") == 0) {
+            *present = 1;
+        } else if (wcscmp(argv[i], L"--yaw") == 0 && i + 1 < argc) {
+            wchar_t *end;
+            const wchar_t *value = argv[++i];
+            float angle = wcstof(value, &end);
+            if (end != value && *end == 0)
+                *yaw = angle;
         } else if (wcscmp(argv[i], L"--width") == 0 && i + 1 < argc) {
             *width = _wtoi(argv[++i]);
         } else if (wcscmp(argv[i], L"--height") == 0 && i + 1 < argc) {
@@ -600,7 +628,8 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE prev, PWSTR cmdline,
     wchar_t **argv;
     const wchar_t *render_path = NULL;
     const wchar_t *open_path = NULL;
-    int demo = 0, tab = 0, modal = 0, rw = 1240, rh = 800;
+    int demo = 0, tab = 0, modal = 0, rw = 1240, rh = 800, selected_byte = -1, present = 0;
+    float yaw = 1000.0f;
     WNDCLASSEXW wc;
     HWND hwnd;
     MSG msg;
@@ -620,8 +649,8 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE prev, PWSTR cmdline,
     argv = CommandLineToArgvW(GetCommandLineW(), &argc);
     if (argv != NULL &&
         parse_render_args(argc, argv, &render_path, &demo, &open_path, &tab,
-                          &modal, &rw, &rh)) {
-        int rc = render_to_png(render_path, demo, open_path, tab, modal, rw, rh);
+                          &modal, &rw, &rh, &selected_byte, &present, &yaw)) {
+        int rc = render_to_png(render_path, demo, open_path, tab, modal, rw, rh, selected_byte, present, yaw);
         LocalFree(argv);
         render_log(rc == 0 ? "done" : "failed");
         /* GDI+ teardown can deadlock in a windowless render process. */
