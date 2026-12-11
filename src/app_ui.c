@@ -1333,8 +1333,7 @@ static void draw_about_card(App *app, GpGraphics *g, RectF r, int number,
 
 /* “关于软件”整页：
  * 顶部渐变主视觉（标题、说明、版本徽标、班级徽标、装饰树），
- * 下方 2x2 四张卡片（项目、能力、实现、隐私），最底部是页脚。
- * 班级「HUST光电2607班」出现在徽标行、第一张卡正文和页脚三处。 */
+ * 下方四张卡片介绍产品、格式、实现和隐私。 */
 static void draw_about_page(App *app, GpGraphics *g)
 {
     float w = (float)app->width;
@@ -1364,7 +1363,7 @@ static void draw_about_page(App *app, GpGraphics *g)
             C_INK_SOFT, UI_ALIGN_CENTER);
     app_hit_add(app, HIT_ABOUT_CLOSE, back);
 
-    ui_text(&app->ui, g, L"软件课程设计",
+    ui_text(&app->ui, g, L"Windows 本地压缩工具",
             ui_rect(margin, 72.0f, 460.0f, 18.0f), app->ui.f10b,
             C_PRIMARY, UI_ALIGN_LEFT);
     ui_text(&app->ui, g, L"关于 Huffman Studio",
@@ -1377,13 +1376,13 @@ static void draw_about_page(App *app, GpGraphics *g)
                  ui_rect(margin, 154.0f, ui_min(720.0f, w - margin * 2.0f), 64.0f),
                  app->ui.f13, C_MUTED, 0);
 
-    /* 两枚胶囊：版本号 + 课程/班级署名（HUST光电2607班）。 */
+    /* 应用版本与开源许可证。 */
     {
         const wchar_t *ver = L"v2.1 正式版";
-        const wchar_t *team = L"HUST光电2607班";
+        const wchar_t *license = L"MIT 许可证";
         float vx = margin, vy = 228.0f;
         float vw = ui_text_width(&app->ui, g, ver, app->ui.f10b) + 26.0f;
-        float tw = ui_text_width(&app->ui, g, team, app->ui.f10b) + 26.0f;
+        float tw = ui_text_width(&app->ui, g, license, app->ui.f10b) + 26.0f;
         ui_fill_round(g, ui_rect(vx, vy, vw, 28.0f), 14.0f, C_PRIMARY);
         ui_text(&app->ui, g, ver, ui_rect(vx, vy, vw, 28.0f), app->ui.f10b,
                 C_ON_ACCENT, UI_ALIGN_CENTER);
@@ -1392,7 +1391,7 @@ static void draw_about_page(App *app, GpGraphics *g)
                       with_alpha(C_ELEVATED, 190));
         ui_stroke_round(g, ui_rect(vx, vy, tw, 28.0f), 14.0f,
                         C_BORDER, 1.0f);
-        ui_text(&app->ui, g, team, ui_rect(vx, vy, tw, 28.0f), app->ui.f10b,
+        ui_text(&app->ui, g, license, ui_rect(vx, vy, tw, 28.0f), app->ui.f10b,
                 C_INK_SOFT, UI_ALIGN_CENTER);
     }
 
@@ -1424,11 +1423,10 @@ static void draw_about_page(App *app, GpGraphics *g)
         };
 
         draw_about_card(app, g, ui_rect(margin, top, card_w, card_h), 1,
-                        L"关于这个项目",
+                        L"压缩与分析",
                         L"面向日常使用的桌面压缩工具：统计 256 种字节频率，用最小堆"
                         L"构建带权路径最短的二叉树，生成规范码并写入位流，"
-                        L"结果可逐字节验证。打开文件即可看到压缩率、熵和树的形状。"
-                        L"本项目是 HUST光电2607班 的课程设计作品。",
+                        L"结果可逐字节验证。打开文件即可看到压缩率、熵和树的形状。",
                         chips1, 3);
         draw_about_card(app, g,
                         ui_rect(margin + card_w + gap, top, card_w, card_h), 2,
@@ -1455,7 +1453,7 @@ static void draw_about_page(App *app, GpGraphics *g)
     }
 
     swprintf(foot, 192,
-             L"Huffman Studio 2.1  ·  HUST光电2607班  ·  C11 / Win32 / GDI+");
+             L"Huffman Studio 2.1  ·  C11 / Win32 / GDI+");
     ui_text(&app->ui, g, foot,
             ui_rect(margin, h - 36.0f, w - margin * 2.0f - 280.0f, 18.0f),
             app->ui.f9b, C_MUTED, UI_ALIGN_LEFT);

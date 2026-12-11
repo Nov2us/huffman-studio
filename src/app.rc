@@ -24,7 +24,7 @@ BEGIN
             VALUE "OriginalFilename", "huffman_studio.exe"
             VALUE "ProductName", "Huffman Studio"
             VALUE "ProductVersion", "2.1.0.0"
-            VALUE "LegalCopyright", "Course design project"
+            VALUE "LegalCopyright", "Copyright (c) 2026 Huffman Studio contributors"
         END
     END
     BLOCK "VarFileInfo"
