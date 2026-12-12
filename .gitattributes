@@ -1,0 +1,2 @@
+# Compression fixtures must match their reference archives on every platform.
+/samples/** -text

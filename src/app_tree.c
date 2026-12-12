@@ -10,7 +10,7 @@
 #define FLOOR_Y (-234.0f)
 #define ROOT_Y (-169.0f)
 #define TAU 6.28318530718f
-#define ROOT_LIGHT UI_RGB(255, 221, 154)
+#define ROOT_LIGHT C_PRIMARY
 #define MAP_TEXT C_INK
 #define MAP_MUTED C_MUTED
 #define MAP_RULE C_BORDER_SOFT
@@ -238,16 +238,16 @@ static void draw_floor(GpGraphics *g, GpPen *pen, GpSolidFill *brush, TreeCamera
     ring_points(camera, rim, 166.0f, FLOOR_Y);
     ring_points(camera, raised, 166.0f, FLOOR_Y + 7.0f);
     if (brush) {
-        GdipSetSolidFillColor(brush, ui_rgba(28, 48, 57, 136));
+        GdipSetSolidFillColor(brush, ui_rgba(209, 151, 101, 34));
         GdipFillPolygon(g, (GpBrush *)brush, raised, 48, FillModeAlternate);
     }
 
     GdipSetPenWidth(pen, 1.0f);
-    GdipSetPenColor(pen, ui_rgba(130, 178, 183, 48));
+    GdipSetPenColor(pen, ui_rgba(165, 93, 51, 48));
     GdipDrawLines(g, pen, rim, 49);
-    GdipSetPenColor(pen, ui_rgba(123, 205, 210, 110));
+    GdipSetPenColor(pen, ui_rgba(185, 103, 63, 110));
     GdipDrawLines(g, pen, raised, 49);
-    GdipSetPenColor(pen, ui_rgba(137, 185, 178, 61));
+    GdipSetPenColor(pen, ui_rgba(194, 109, 55, 61));
     ring_points(camera, inner, 133.0f, FLOOR_Y + 7.0f);
     GdipDrawLines(g, pen, inner, 49);
     for (int i = 0; i < 48; i += 2)
@@ -355,7 +355,7 @@ static void draw_labels(App *app, GpGraphics *g, int focus)
     if (ui_contains(view, root.X, root.Y) &&
         ui_contains(view, root_label.X + root_label.Width, root_label.Y)) {
         ui_line(g, root.X + 10, root.Y - 5, root.X + 21, root.Y - 10,
-                ui_rgba(255, 221, 154, 157), 0.9f);
+                ui_rgba(181, 82, 57, 157), 0.9f);
         label(app, g, L"根节点", root_label.X, root_label.Y, root_label.Width,
               root_label.Height, app->ui.f10b, ROOT_LIGHT);
     }
@@ -373,7 +373,7 @@ static void draw_labels(App *app, GpGraphics *g, int focus)
         if (ui_contains(view, tag.X, tag.Y) &&
             ui_contains(view, tag.X + tag.Width, tag.Y + tag.Height)) {
             node->label = tag;
-            ui_fill_round(g, tag, 5.0f, UI_RGB(15, 25, 37));
+            ui_fill_round(g, tag, 5.0f, C_SURFACE);
             ui_stroke_round(g, tag, 5.0f, branch_color(node->bit, 171), 0.9f);
             ui_text(&app->ui, g, ch, tag, app->ui.mono10, MAP_TEXT, UI_ALIGN_CENTER);
         }
@@ -451,7 +451,7 @@ static void draw_map(App *app, GpGraphics *g, int focus, float strength, int pin
             p = project(camera, c).point;
             if (ui_contains(view, p.X, p.Y)) {
                 RectF tile = ui_rect(p.X - 8, p.Y - 8, 16, 16);
-                ui_fill_round(g, tile, 4.0f, UI_RGB(9, 16, 37));
+                ui_fill_round(g, tile, 4.0f, C_SURFACE);
                 ui_stroke_round(g, tile, 4.0f, branch_color(n->bit, 134), 0.8f);
                 ui_text(&app->ui, g, n->bit ? L"1" : L"0", tile, app->ui.mono10,
                         branch_color(n->bit, 255), UI_ALIGN_CENTER);
@@ -467,7 +467,7 @@ static void draw_panel_button(App *app, GpGraphics *g, RectF rect,
                               const wchar_t *text, int hit)
 {
     ui_fill_round(g, rect, 6.0f, app->hover == hit ?
-                  UI_RGB(45, 67, 82) : UI_RGB(26, 41, 55));
+                  C_HOVER : C_RECESSED);
     ui_text(&app->ui, g, text, rect, app->ui.f10b, MAP_TEXT, UI_ALIGN_CENTER);
     app_hit_add(app, hit, rect);
 }
@@ -557,7 +557,7 @@ static void draw_length_chart(App *app, GpGraphics *g, RectF area, int focus)
         if (h > 0.0f)
             ui_fill_round(g, ui_rect(x, baseline - h, w, h), 2.2f,
                           i == active ? branch_color(app->tree_nodes[focus].bit, 246) :
-                                        UI_RGB(62, 104, 121));
+                                        C_BORDER);
     }
     swprintf(depth, 28, L"%d bit", max_depth);
     label(app, g, L"1 bit", area.X, baseline + 2, 48, 14, app->ui.mono10, MAP_MUTED);
@@ -583,7 +583,7 @@ static void draw_inspector(App *app, GpGraphics *g, RectF r, int focus, float st
                 opacity(MAP_MUTED, strength), UI_ALIGN_RIGHT);
     y += 32.0f;
     detail = ui_rect(x, y, w, detail_height);
-    ui_fill_round(g, detail, 8.0f, UI_RGB(11, 19, 30));
+    ui_fill_round(g, detail, 8.0f, C_ELEVATED);
     ui_stroke_round(g, detail, 8.0f, MAP_RULE, 0.8f);
     if (focus >= 0 && strength > 0.28f)
         draw_detail(app, g, detail, focus, ui_min(1.0f, (strength - 0.28f) / 0.72f));
@@ -612,7 +612,7 @@ static void draw_inspector(App *app, GpGraphics *g, RectF r, int focus, float st
         float ratio = (float)(app->tree.codes[sym].probability /
                               app->tree.codes[app->table_order[0]].probability);
         if (app->hover == hit || (pinned && focus >= 0 && sym == app->tree_nodes[focus].symbol))
-            ui_fill_round(g, row, 4.0f, UI_RGB(31, 56, 69));
+            ui_fill_round(g, row, 4.0f, C_PRIMARY_SOFT);
         app_byte_short((unsigned char)sym, ch, 16);
         app_format_pct((double)app->tree.codes[sym].probability, pct, 24);
         label(app, g, ch, x + 3, y, 32, 21, app->ui.mono10, MAP_TEXT);
@@ -654,8 +654,8 @@ void app_tree_draw(App *app, GpGraphics *g, RectF area)
     float x = area.X + 18, y = area.Y + 10, right = area.X + area.Width - 15;
     app->r_tree_canvas = map;
 
-    ui_fill_gradient(g, area, 14.0f, UI_RGB(15, 27, 37), UI_RGB(5, 11, 19), 1);
-    ui_stroke_round(g, area, 14.0f, UI_RGB(48, 67, 81), 1.0f);
+    ui_fill_gradient(g, area, 14.0f, C_SURFACE, C_TREE_BG, 1);
+    ui_stroke_round(g, area, 14.0f, C_BORDER, 1.0f);
     draw_map(app, g, focus, strength, pinned);
     draw_inspector(app, g, panel, focus, strength);
 

@@ -211,9 +211,9 @@ static void draw_sidebar(App *app, GpGraphics *g, const Layout *l)
     ui_fill_gradient(g, side, 0, C_NAVY_TOP, C_NAVY_BOTTOM, 0);
     ui_line(g, side.Width - 0.5f, 0, side.Width - 0.5f, side.Height, C_BORDER_SOFT, 1);
 
-    ui_fill_gradient(g, logo, 10, UI_RGB(31, 78, 85), C_PRIMARY_SOFT, 1);
+    ui_fill_gradient(g, logo, 10, C_PRIMARY, C_PRIMARY_3, 1);
     ui_stroke_round(g, logo, 10, with_alpha(C_PRIMARY, 132), 1);
-    ui_icon(&app->ui, g, ICON_TREE, ui_rect(28, 33, 20, 20), C_PRIMARY, 1.9f);
+    ui_icon(&app->ui, g, ICON_TREE, ui_rect(28, 33, 20, 20), C_ON_ACCENT, 1.9f);
     ui_text(&app->ui, g, L"Huffman", ui_rect(67, 22, side.Width - 72, 23),
             app->ui.f15b, C_INK, UI_ALIGN_LEFT);
     ui_text(&app->ui, g, L"STUDIO", ui_rect(68, 44, side.Width - 74, 15),
@@ -390,11 +390,11 @@ static void draw_tabs(App *app, GpGraphics *g, const Layout *l)
     int i;
 
     app->r_tabs = track;
-    ui_fill_round(g, track, 11.0f, C_RECESSED);
+    ui_fill_round(g, track, 11.0f, C_BORDER);
     indicator = ui_rect(track.X + 3.0f + app->tab_pos * cell_w,
                         track.Y + 3.0f, cell_w, track.Height - 6.0f);
     ui_stroke_round(g, track, 11.0f, C_BORDER_SOFT, 1.0f);
-    ui_fill_round(g, indicator, 8.0f, C_PRIMARY_SOFT);
+    ui_fill_round(g, indicator, 8.0f, C_SURFACE);
 
     for (i = 0; i < 3; ++i) {
         RectF cell = ui_rect(track.X + 3.0f + (float)i * cell_w, track.Y,
@@ -494,7 +494,7 @@ static void draw_task_card(App *app, GpGraphics *g, RectF card, int decompress)
 
     if (drop.Height >= 60) {
         ui_fill_gradient(g, drop, 11, hover ? tint : C_RECESSED,
-                         decompress ? UI_RGB(19, 22, 42) : UI_RGB(13, 29, 42), 1);
+                         decompress ? C_VIOLET_SOFT : C_PRIMARY_SOFT, 1);
         draw_drop_pattern(g, drop, accent);
         ui_stroke_round_dashed(g, drop, 11, with_alpha(accent, hover ? 211 : 100), 1.05f);
         if (drop.Height > 99) {
@@ -536,8 +536,8 @@ static void draw_workbench(App *app, GpGraphics *g, const Layout *l)
     app->r_tabs = ui_rect(0, 0, 0, 0);
     app->r_content = area;
 
-    ui_fill_gradient(g, demo, 15, UI_RGB(23, 51, 63), UI_RGB(27, 29, 53), 1);
-    ui_stroke_round(g, demo, 15, UI_RGB(60, 96, 111), 1);
+    ui_fill_gradient(g, demo, 15, C_SURFACE, C_ELEVATED, 1);
+    ui_stroke_round(g, demo, 15, C_BORDER, 1);
     ui_text(&app->ui, g, L"三维编码演示",
             ui_rect(demo.X + 24, demo.Y + (demo.Height - 68) * 0.5f, 283, 38),
             app->ui.f24b, C_INK, UI_ALIGN_LEFT);

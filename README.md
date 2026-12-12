@@ -2,7 +2,7 @@
 
 Huffman Studio 是一款 Windows 本地无损压缩工具，使用规范哈夫曼编码生成和解压 `.huf` 归档。支持拖放、批量处理、压缩率预览和三维编码树。
 
-[下载 Windows 程序](https://github.com/Nov2us/huffman-studio/releases/download/v2.1/HuffmanStudio-v2.1-Final.exe) · [使用说明](使用说明.md) · [版本与样本](https://github.com/Nov2us/huffman-studio/releases/tag/v2.1)
+[构建浅色版](#构建) · [使用说明](使用说明.md) · [下载原版 v2.1](https://github.com/Nov2us/huffman-studio/releases/download/v2.1/HuffmanStudio-v2.1-Final.exe) · [版本与样本](https://github.com/Nov2us/huffman-studio/releases/tag/v2.1)
 
 ![Huffman Studio 工作台](docs/screenshots/interface-preview/workbench.png)
 
@@ -26,5 +26,13 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\build.ps1
 ```
 
 可以通过 `-Gcc` 指定编译器。源码位于 `src/`，示例文件和归档位于 `samples/`。
+
+## 测试
+
+在仓库根目录运行以下命令，重新编译并测试编解码、文件原子写入、延迟加载、后台任务和批量队列。
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\build.ps1 -Test
+```
 
 [HUF1 文件格式](使用说明.md#文件格式) · [MIT 许可证](LICENSE)

@@ -134,12 +134,12 @@ static void enable_dpi_awareness(void)
  * 这些是 Windows 11 的 DWM 属性，旧系统会忽略（DwmSetWindowAttribute 返回失败但不影响功能）。
  * caption/border 必须和界面主色一致，否则标题栏和客户区之间会出现色带。
  */
-static void set_dark_frame(HWND hwnd)
+static void set_light_frame(HWND hwnd)
 {
-    BOOL dark = TRUE;
-    /* 标题栏跟随工作台的深色背景。 */
-    COLORREF caption = RGB(9, 17, 28);
-    COLORREF border = RGB(46, 67, 85);
+    BOOL dark = FALSE;
+    /* 标题栏跟随工作台的浅色背景。 */
+    COLORREF caption = RGB(248, 244, 238);
+    COLORREF border = RGB(233, 223, 211);
     int corner = 2; /* DWMWCP_ROUND */
     DwmSetWindowAttribute(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, &dark,
                           sizeof(dark));
@@ -700,7 +700,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE prev, PWSTR cmdline,
         GdiplusShutdown(g_gdiplus);
         return 1;
     }
-    set_dark_frame(hwnd);
+    set_light_frame(hwnd);
     DragAcceptFiles(hwnd, TRUE);
 
     g_app = app_create(hwnd, (float)window_dpi(hwnd), cw, ch);

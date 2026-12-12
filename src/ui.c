@@ -312,7 +312,7 @@ void ui_shadow(GpGraphics *g, RectF r, float radius, int alpha, float dy)
     s.X -= 1.0f;
     s.Width += 2.0f;
     s.Height += 2.0f;
-    ui_fill_round(g, s, radius + 1.0f, ui_rgba(1, 5, 10, alpha));
+    ui_fill_round(g, s, radius + 1.0f, ui_rgba(33, 28, 25, alpha));
 }
 
 /* 标准卡片 = 阴影 + 白底 + 1px 描边，全应用统一走这里，保证圆角与
