@@ -2,7 +2,9 @@
 
 Huffman Studio 是一款 Windows 本地无损压缩工具，使用规范哈夫曼编码生成和解压 `.huf` 归档。支持拖放、批量处理、压缩率预览和三维编码树。
 
-[构建浅色版](#构建) · [使用说明](使用说明.md) · [下载原版 v2.1](https://github.com/Nov2us/huffman-studio/releases/download/v2.1/HuffmanStudio-v2.1-Final.exe) · [版本与样本](https://github.com/Nov2us/huffman-studio/releases/tag/v2.1)
+**[下载浅色版 EXE（Windows x64）](https://github.com/Nov2us/huffman-studio/raw/refs/heads/main/bin/HuffmanStudio.exe)** · [项目结构](docs/项目结构.md) · [使用说明](使用说明.md) · [历史版本](https://github.com/Nov2us/huffman-studio/releases)
+
+下载后双击 `HuffmanStudio.exe` 即可运行。下载整个项目时，解压后打开 `bin/HuffmanStudio.exe`。浅色版保留原有三维树、自动环绕和批量处理功能。
 
 ![Huffman Studio 工作台](docs/screenshots/interface-preview/workbench.png)
 
